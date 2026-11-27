@@ -1,0 +1,3583 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>おうち配線図メーカー | PC・周辺機器ケーブル整理ツール</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+      overscroll-behavior: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .canvas-grid {
+      background-color: #f8fafc;
+      background-image: radial-gradient(#cbd5e1 1.15px, transparent 1.15px);
+      background-size: 24px 24px;
+    }
+
+    .device-node {
+      cursor: grab;
+      transition: box-shadow 0.15s ease, transform 0.08s ease;
+    }
+
+    .device-node:active {
+      cursor: grabbing;
+    }
+
+    .device-node.selected {
+      box-shadow: 0 0 0 2.5px #2563eb, 0 10px 25px -5px rgba(37, 99, 235, 0.22);
+    }
+
+    .device-node.connect-source {
+      box-shadow: 0 0 0 3px #10b981, 0 0 0 6px rgba(16, 185, 129, 0.2);
+    }
+
+    .device-node.connect-hover {
+      box-shadow: 0 0 0 3px #3b82f6, 0 0 0 6px rgba(59, 130, 246, 0.2);
+    }
+
+    .cable-hit {
+      cursor: pointer;
+      fill: none;
+      stroke: transparent;
+      stroke-width: 18;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .cable-path {
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+      transition: opacity 0.2s ease, stroke-width 0.15s ease;
+    }
+
+    .cable-label-group {
+      cursor: pointer;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45); }
+      70% { box-shadow: 0 0 0 8px rgba(37, 99, 235, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+    }
+
+    .btn-tidy-highlight {
+      animation: pulseRing 2.2s infinite;
+    }
+
+    .zone-box {
+      border-radius: 16px;
+      border-style: dashed;
+      border-width: 2px;
+      transition: box-shadow 0.15s ease;
+    }
+
+    .zone-box.selected {
+      box-shadow: 0 0 0 2.5px #2563eb, 0 8px 20px -6px rgba(37, 99, 235, 0.22);
+      border-style: solid;
+    }
+
+    .zone-header {
+      cursor: grab;
+    }
+    .zone-header:active {
+      cursor: grabbing;
+    }
+
+    .zone-resize-handle {
+      cursor: nwse-resize;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 h-screen flex flex-col overflow-hidden">
+
+  <!-- Top Header / Toolbar -->
+  <header class="bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 z-30 shrink-0 shadow-xs">
+    <div class="flex items-center gap-2 min-w-0">
+      <button id="btn-toggle-left" class="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100" title="パーツパネル切替">
+        <i data-lucide="panel-left" class="w-5 h-5"></i>
+      </button>
+      <div class="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+        <i data-lucide="cable" class="w-4 h-4"></i>
+      </div>
+      <div class="truncate">
+        <h1 class="text-sm sm:text-base font-bold text-slate-900 leading-tight truncate">おうち配線図メーカー</h1>
+        <p class="text-[11px] text-slate-500 hidden sm:block leading-tight">機器を置いてケーブルをつなぎ、ボタンひとつでスッキリ整理</p>
+      </div>
+    </div>
+
+    <!-- Center Primary Actions -->
+    <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
+      <!-- Mode Toggle: Select/Move vs Connect -->
+      <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+        <button id="mode-move" class="px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition bg-white text-blue-700 shadow-xs" title="機器を移動・選択 (V)">
+          <i data-lucide="mouse-pointer-2" class="w-3.5 h-3.5"></i>
+          <span class="hidden md:inline">移動・選択</span>
+        </button>
+        <button id="mode-connect" class="px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition text-slate-600 hover:text-slate-900" title="ケーブルをつなぐ (C)">
+          <i data-lucide="git-commit-horizontal" class="w-3.5 h-3.5"></i>
+          <span class="hidden md:inline">配線をつなぐ</span>
+        </button>
+        <button id="mode-zone" class="px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition text-slate-600 hover:text-slate-900" title="ドラッグで領域（グループ枠）を作成 (Z)">
+          <i data-lucide="square-dashed" class="w-3.5 h-3.5"></i>
+          <span class="hidden md:inline">領域を作成</span>
+        </button>
+      </div>
+
+      <!-- Cable Style / Tidy Actions -->
+      <div class="flex items-center gap-1.5">
+        <label class="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 cursor-pointer select-none transition" title="オンにすると「直線に整理」時に機器の位置も自動で整列します">
+          <input id="toggle-auto-align" type="checkbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer" />
+          <span class="hidden md:inline">機器も整列</span>
+          <span class="md:hidden">整列</span>
+        </label>
+        <button id="btn-tidy-straight" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition btn-tidy-highlight" title="配線を直線に整理（斜めの場合は自動で直角に曲げます）">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+          <span>直線に整理</span>
+        </button>
+        <button id="btn-tidy-ortho" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold flex items-center gap-1.5 transition" title="斜めもそのまま最短直線でつなぐ">
+          <i data-lucide="slash" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">最短直線</span>
+        </button>
+        <button id="btn-make-messy" class="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold flex items-center gap-1.5 transition" title="リアルなぐにゃぐにゃ配線に戻す">
+          <i data-lucide="waves" class="w-3.5 h-3.5"></i>
+          <span class="hidden xl:inline">ぐにゃぐにゃ</span>
+        </button>
+      </div>
+
+      <!-- Secondary Actions -->
+      <div class="hidden sm:flex items-center gap-1 border-l border-slate-200 pl-2">
+        <button id="btn-align-nodes" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition" title="機器の配置もきれいに自動整列">
+          <i data-lucide="layout-grid" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-undo" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition disabled:opacity-35" title="元に戻す (Ctrl+Z)" disabled>
+          <i data-lucide="undo-2" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-export-png" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition" title="PNG画像として保存">
+          <i data-lucide="image-down" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-save-json" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition" title="JSONファイルで保存">
+          <i data-lucide="download" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-load-json" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition" title="JSONファイルを読み込み">
+          <i data-lucide="upload" class="w-4 h-4"></i>
+        </button>
+        <input type="file" id="input-load-json" accept=".json,application/json" class="hidden" />
+      </div>
+
+      <button id="btn-toggle-right" class="xl:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100" title="詳細パネル切替">
+        <i data-lucide="panel-right" class="w-5 h-5"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="flex-1 flex relative overflow-hidden">
+
+    <!-- Left Sidebar: Device Palette & Cable Type Selector -->
+    <aside id="left-sidebar" class="w-64 bg-white border-r border-slate-200 flex flex-col shrink-0 z-20 absolute inset-y-0 left-0 transform -translate-x-full lg:relative lg:translate-x-0 transition-transform duration-200 shadow-lg lg:shadow-none">
+      <div class="p-3 border-b border-slate-100 flex items-center justify-between">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-500">機器を追加</span>
+        <button id="btn-close-left" class="lg:hidden p-1 rounded text-slate-400 hover:text-slate-700">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Device Palette Grid -->
+      <div class="p-3 overflow-y-auto flex-1 space-y-4">
+        <div>
+          <p class="text-[11px] text-slate-400 mb-2">クリックでキャンバスに配置</p>
+          <div id="device-palette" class="grid grid-cols-2 gap-1.5"></div>
+        </div>
+
+        <!-- Cable Type Selector -->
+        <div class="pt-3 border-t border-slate-100">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-500">つなぐケーブル種類</span>
+          </div>
+          <p class="text-[11px] text-slate-400 mb-2">種類を選んで2つの機器をクリック</p>
+          <div id="cable-type-list" class="space-y-1"></div>
+        </div>
+
+        <!-- Preset & Clear Actions -->
+        <div class="pt-3 border-t border-slate-100 space-y-1.5">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-500 block mb-1.5">テンプレート / リセット</span>
+          <button id="btn-load-sample" class="w-full px-2.5 py-2 rounded-lg text-xs font-medium bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+            サンプル配置を復元
+          </button>
+          <button id="btn-clear-all" class="w-full px-2.5 py-2 rounded-lg text-xs font-medium bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            キャンバスを空にする
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Interactive Canvas -->
+    <main class="flex-1 relative overflow-hidden canvas-grid" id="canvas-viewport">
+
+      <!-- Floating Status Banner (Connect Mode / Cable Style Indicator) -->
+      <div class="absolute top-3 left-3 right-3 flex items-start justify-between pointer-events-none z-10 gap-2">
+        <div id="status-banner" class="pointer-events-auto bg-white/95 backdrop-blur-xs border border-slate-200 shadow-sm rounded-xl px-3 py-2 text-xs text-slate-700 flex items-center gap-2 max-w-md">
+          <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0"></span>
+          <span id="status-text" class="leading-snug">現在の配線表示：<strong>ぐにゃぐにゃ（リアル）</strong>。「直線に整理」でスッキリします。</span>
+        </div>
+
+        <!-- Zoom & Fit Controls -->
+        <div class="pointer-events-auto bg-white/95 backdrop-blur-xs border border-slate-200 shadow-sm rounded-xl p-1 flex items-center gap-0.5 shrink-0">
+          <button id="btn-zoom-out" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100" title="縮小">
+            <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+          </button>
+          <span id="zoom-label" class="text-[11px] font-semibold text-slate-600 w-10 text-center tabular-nums">100%</span>
+          <button id="btn-zoom-in" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100" title="拡大">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          </button>
+          <button id="btn-zoom-fit" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 border-l border-slate-100 ml-0.5" title="全体を表示">
+            <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Right-click Marquee Selection Box -->
+      <div id="marquee-box" class="hidden absolute border-2 border-blue-500 bg-blue-500/15 rounded-md pointer-events-none z-20"></div>
+
+      <!-- Zone Draft Preview Box -->
+      <div id="zone-draft-box" class="hidden absolute border-2 border-dashed border-violet-500 bg-violet-500/10 rounded-2xl pointer-events-none z-20"></div>
+
+      <!-- World Transform Container -->
+      <div id="canvas-world" class="absolute inset-0 origin-top-left">
+        <!-- Background Layer for Zones -->
+        <div id="zones-layer" class="absolute inset-0 pointer-events-none"></div>
+
+        <!-- SVG Layer for Cables -->
+        <svg id="cables-svg" class="absolute inset-0 overflow-visible" style="width: 1px; height: 1px;">
+          <defs>
+            <filter id="label-shadow" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="1" stdDeviation="1.5" flood-color="#0f172a" flood-opacity="0.12" />
+            </filter>
+          </defs>
+          <g id="cables-layer"></g>
+          <g id="preview-cable-layer"></g>
+          <g id="labels-layer"></g>
+        </svg>
+
+        <!-- HTML Layer for Device Nodes -->
+        <div id="nodes-layer" class="absolute inset-0 pointer-events-none"></div>
+      </div>
+
+      <!-- Bottom Floating Quick Legend / Filter -->
+      <div class="absolute bottom-3 left-3 right-3 flex items-end justify-between pointer-events-none z-10 gap-2">
+        <div id="legend-bar" class="pointer-events-auto bg-white/95 backdrop-blur-xs border border-slate-200 shadow-sm rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 flex-wrap max-w-full">
+          <span class="text-[11px] font-semibold text-slate-400 mr-1">強調表示:</span>
+          <button data-filter="all" class="filter-chip px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-800 text-white transition">すべて</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Sidebar: Inspector & Cable List -->
+    <aside id="right-sidebar" class="w-72 bg-white border-l border-slate-200 flex flex-col shrink-0 z-20 absolute inset-y-0 right-0 transform translate-x-full xl:relative xl:translate-x-0 transition-transform duration-200 shadow-lg xl:shadow-none">
+      <div class="p-3 border-b border-slate-100 flex items-center justify-between">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-500">選択中の設定・一覧</span>
+        <button id="btn-close-right" class="xl:hidden p-1 rounded text-slate-400 hover:text-slate-700">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="p-3 overflow-y-auto flex-1 space-y-4">
+        <!-- Selection Inspector -->
+        <div id="inspector-panel">
+          <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 text-center space-y-1.5">
+            <div class="w-9 h-9 rounded-full bg-white border border-slate-200 flex items-center justify-center mx-auto text-slate-400">
+              <i data-lucide="mouse-pointer-click" class="w-4 h-4"></i>
+            </div>
+            <p class="text-xs font-semibold text-slate-700">機器やケーブルを選択</p>
+            <p class="text-[11px] text-slate-500 leading-relaxed">名前変更・メモ入力・ケーブル種類の変更や削除ができます。</p>
+          </div>
+        </div>
+
+        <!-- Summary Stats -->
+        <div class="grid grid-cols-2 gap-2">
+          <div class="rounded-xl bg-slate-50 border border-slate-200/70 p-2.5">
+            <div class="text-[11px] text-slate-500">配置した機器</div>
+            <div id="stat-nodes" class="text-lg font-bold text-slate-800 tabular-nums">0</div>
+          </div>
+          <div class="rounded-xl bg-slate-50 border border-slate-200/70 p-2.5">
+            <div class="text-[11px] text-slate-500">接続ケーブル</div>
+            <div id="stat-cables" class="text-lg font-bold text-slate-800 tabular-nums">0</div>
+          </div>
+        </div>
+
+        <!-- Connected Cables List -->
+        <div class="pt-2 border-t border-slate-100">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-500">配線リスト</span>
+            <span class="text-[10px] text-slate-400">クリックで選択</span>
+          </div>
+          <div id="cable-inventory" class="space-y-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Mobile-only extra tools -->
+      <div class="sm:hidden p-2.5 border-t border-slate-200 bg-slate-50 flex items-center justify-around">
+        <button id="btn-align-nodes-m" class="p-2 rounded-lg text-slate-600 hover:bg-white text-xs flex flex-col items-center gap-0.5">
+          <i data-lucide="layout-grid" class="w-4 h-4"></i>
+          <span class="text-[10px]">機器整列</span>
+        </button>
+        <button id="btn-undo-m" class="p-2 rounded-lg text-slate-600 hover:bg-white text-xs flex flex-col items-center gap-0.5">
+          <i data-lucide="undo-2" class="w-4 h-4"></i>
+          <span class="text-[10px]">戻す</span>
+        </button>
+        <button id="btn-export-png-m" class="p-2 rounded-lg text-slate-600 hover:bg-white text-xs flex flex-col items-center gap-0.5">
+          <i data-lucide="image-down" class="w-4 h-4"></i>
+          <span class="text-[10px]">画像保存</span>
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Confirmation Modal (Replaces window.confirm) -->
+  <div id="confirm-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-sm w-full p-5 space-y-4">
+      <div class="flex items-start gap-3">
+        <div class="w-9 h-9 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h3 id="confirm-title" class="text-sm font-bold text-slate-900">確認</h3>
+          <p id="confirm-message" class="text-xs text-slate-600 mt-1 leading-relaxed"></p>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2">
+        <button id="confirm-cancel" class="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 transition">キャンセル</button>
+        <button id="confirm-ok" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition">実行する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast-container" class="fixed bottom-16 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ==========================================
+      // 1. Definitions: Device Types & Cable Types
+      // ==========================================
+      const DEVICE_TYPES = [
+        { type: 'pc',           label: 'デスクトップPC',    short: 'PC',           icon: 'cpu',                color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe', tier: 1 },
+        { type: 'minipc',       label: 'Mini PC',           short: 'Mini PC',      icon: 'box',                color: '#1d4ed8', bg: '#eff6ff', border: '#93c5fd', tier: 1 },
+        { type: 'laptop',       label: 'ノートPC',          short: 'ノートPC',     icon: 'laptop',             color: '#0284c7', bg: '#f0f9ff', border: '#bae6fd', tier: 1 },
+        { type: 'serverrack',   label: 'サーバーラック',    short: 'サーバーラック', icon: 'server',           color: '#1e293b', bg: '#f1f5f9', border: '#94a3b8', tier: 2 },
+        { type: 'monitor',      label: 'モニター',          short: 'モニター',     icon: 'monitor',            color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', tier: 0 },
+        { type: 'tv',           label: 'テレビ',            short: 'テレビ',       icon: 'tv',                 color: '#6d28d9', bg: '#f5f3ff', border: '#c4b5fd', tier: 0 },
+        { type: 'projector',    label: 'プロジェクター',    short: 'プロジェクタ', icon: 'projector',          color: '#5b21b6', bg: '#f5f3ff', border: '#c4b5fd', tier: 0 },
+        { type: 'printer',      label: 'プリンター',        short: 'プリンター',   icon: 'printer',            color: '#334155', bg: '#f8fafc', border: '#cbd5e1', tier: 2 },
+        { type: 'scanner',      label: 'スキャナー',        short: 'スキャナー',   icon: 'scan-line',          color: '#475569', bg: '#f8fafc', border: '#cbd5e1', tier: 1 },
+        { type: 'outlet',       label: '壁コンセント',      short: 'コンセント',   icon: 'plug-zap',           color: '#dc2626', bg: '#fef2f2', border: '#fecaca', tier: 3 },
+        { type: 'strip',        label: '電源タップ',        short: '電源タップ',   icon: 'zap',                color: '#ea580c', bg: '#fff7ed', border: '#fed7aa', tier: 2 },
+        { type: 'ups',          label: 'UPS(無停電電源)',   short: 'UPS',          icon: 'battery-charging',   color: '#b91c1c', bg: '#fef2f2', border: '#fca5a5', tier: 2 },
+        { type: 'charger',      label: '充電器/AC',         short: '充電器',       icon: 'plug',               color: '#c2410c', bg: '#fff7ed', border: '#fdba74', tier: 2 },
+        { type: 'modem',        label: 'ONU / モデム',      short: 'ONU/モデム',   icon: 'globe',              color: '#92400e', bg: '#fffbeb', border: '#fcd34d', tier: 3 },
+        { type: 'router',       label: 'ルーター',          short: 'ルーター',     icon: 'router',             color: '#d97706', bg: '#fffbeb', border: '#fde68a', tier: 2 },
+        { type: 'switchhub',    label: 'LANハブ/スイッチ',  short: 'LANハブ',      icon: 'network',            color: '#b45309', bg: '#fffbeb', border: '#fcd34d', tier: 2 },
+        { type: 'hub',          label: 'USBハブ/ドック',    short: 'USBハブ',      icon: 'usb',                color: '#059669', bg: '#ecfdf5', border: '#a7f3d0', tier: 1 },
+        { type: 'storage',      label: '外付けHDD/NAS',     short: 'HDD/NAS',      icon: 'hard-drive',         color: '#475569', bg: '#f8fafc', border: '#cbd5e1', tier: 2 },
+        { type: 'keyboard',     label: 'キーボード',        short: 'キーボード',   icon: 'keyboard',           color: '#0f766e', bg: '#f0fdfa', border: '#99f6e4', tier: 0 },
+        { type: 'mouse',        label: 'マウス',            short: 'マウス',       icon: 'mouse',              color: '#0d9488', bg: '#f0fdfa', border: '#99f6e4', tier: 0 },
+        { type: 'pentab',       label: 'ペンタブ/液タブ',   short: 'ペンタブ',     icon: 'pen-tool',           color: '#0891b2', bg: '#ecfeff', border: '#a5f3fc', tier: 0 },
+        { type: 'speaker',      label: 'スピーカー',        short: 'スピーカー',   icon: 'speaker',            color: '#db2777', bg: '#fdf2f8', border: '#fbcfe8', tier: 0 },
+        { type: 'amp',          label: 'AVアンプ / DAC',    short: 'アンプ/DAC',   icon: 'radio-receiver',     color: '#9d174d', bg: '#fdf2f8', border: '#f472b6', tier: 1 },
+        { type: 'headphones',   label: 'ヘッドホン',        short: 'ヘッドホン',   icon: 'headphones',         color: '#be185d', bg: '#fdf2f8', border: '#f9a8d4', tier: 0 },
+        { type: 'mic',          label: 'マイク',            short: 'マイク',       icon: 'mic',                color: '#e11d48', bg: '#fff1f2', border: '#fecdd3', tier: 0 },
+        { type: 'audioif',      label: 'オーディオI/F',     short: '音響I/F',      icon: 'sliders-horizontal', color: '#9d174d', bg: '#fdf2f8', border: '#f472b6', tier: 1 },
+        { type: 'webcam',       label: 'Webカメラ',         short: 'カメラ',       icon: 'video',              color: '#0369a1', bg: '#f0f9ff', border: '#7dd3fc', tier: 0 },
+        { type: 'capture',      label: 'キャプチャボード',  short: 'キャプチャ',   icon: 'clapperboard',       color: '#4338ca', bg: '#eef2ff', border: '#c7d2fe', tier: 1 },
+        { type: 'console',      label: 'ゲーム機',          short: 'ゲーム機',     icon: 'gamepad-2',          color: '#4f46e5', bg: '#eef2ff', border: '#c7d2fe', tier: 1 },
+        { type: 'recorder',     label: 'レコーダー/BD',     short: 'レコーダー',   icon: 'disc',               color: '#6366f1', bg: '#eef2ff', border: '#c7d2fe', tier: 1 },
+        { type: 'tablet',       label: 'スマホ/タブレット', short: 'スマホ等',     icon: 'smartphone',         color: '#2563eb', bg: '#eff6ff', border: '#93c5fd', tier: 0 },
+        { type: 'smartspeaker', label: 'スマートスピーカー', short: 'スマート機器', icon: 'wifi',              color: '#0d9488', bg: '#f0fdfa', border: '#99f6e4', tier: 0 }
+      ];
+
+      const DEVICE_MAP = Object.fromEntries(DEVICE_TYPES.map(d => [d.type, d]));
+
+      const CABLE_TYPES = [
+        { type: 'power',        label: '電源ケーブル (AC)',    short: '電源',       color: '#ef4444', dash: '',        width: 3.5 },
+        { type: 'dc',           label: 'DC電源 (ACアダプタ)',  short: 'DC電源',     color: '#f97316', dash: '6 3',     width: 2.8 },
+        { type: 'ground',       label: 'アース線',             short: 'アース',     color: '#16a34a', dash: '6 4',     width: 2.2 },
+        { type: 'hdmi',         label: 'HDMI',                 short: 'HDMI',       color: '#2563eb', dash: '',        width: 3.0 },
+        { type: 'microhdmi',    label: 'Mini / Micro HDMI',    short: 'MicroHDMI',  color: '#3b82f6', dash: '5 3',     width: 2.6 },
+        { type: 'dp',           label: 'DisplayPort',          short: 'DP',         color: '#7c3aed', dash: '',        width: 3.0 },
+        { type: 'minidp',       label: 'Mini DisplayPort',     short: 'MiniDP',     color: '#9333ea', dash: '6 3',     width: 2.6 },
+        { type: 'vga',          label: 'VGA / D-Sub',          short: 'VGA',        color: '#1d4ed8', dash: '8 3',     width: 2.8 },
+        { type: 'dvi',          label: 'DVI',                  short: 'DVI',        color: '#4338ca', dash: '4 3',     width: 2.8 },
+        { type: 'thunderbolt',  label: 'Thunderbolt',          short: 'TB',         color: '#0ea5e9', dash: '',        width: 3.2 },
+        { type: 'usbc',         label: 'USB-C',                short: 'USB-C',      color: '#10b981', dash: '',        width: 2.8 },
+        { type: 'usba',         label: 'USB-A',                short: 'USB-A',      color: '#0d9488', dash: '6 3',     width: 2.5 },
+        { type: 'usbb',         label: 'USB-B (プリンター等)', short: 'USB-B',      color: '#0f766e', dash: '4 3',     width: 2.5 },
+        { type: 'microusb',     label: 'Micro USB',            short: 'MicroUSB',   color: '#14b8a6', dash: '2 3',     width: 2.3 },
+        { type: 'lan',          label: 'LANケーブル (RJ45)',   short: 'LAN',        color: '#f59e0b', dash: '8 4',     width: 2.8 },
+        { type: 'sfp',          label: 'SFP+ / DAC (10G光)',   short: 'SFP/DAC',    color: '#0284c7', dash: '10 3',    width: 3.0 },
+        { type: 'fiber',        label: '光ファイバー (回線)',  short: '光回線',     color: '#ca8a04', dash: '10 4',    width: 2.6 },
+        { type: 'antenna',      label: 'アンテナ線 (同軸TV)',  short: 'アンテナ',   color: '#78716c', dash: '8 2',     width: 2.8 },
+        { type: 'serial',       label: 'コンソール / RS-232C', short: 'シリアル',   color: '#0369a1', dash: '3 3',     width: 2.4 },
+        { type: 'sata',         label: 'SATA / eSATA',         short: 'SATA',       color: '#dc2626', dash: '4 2',     width: 2.6 },
+        { type: 'oculink',      label: 'OCuLink / 外部PCIe',   short: 'OCuLink',    color: '#312e81', dash: '',        width: 3.0 },
+        { type: 'audio',        label: 'オーディオ (3.5mm)',   short: '音声',       color: '#ec4899', dash: '3 4',     width: 2.5 },
+        { type: 'optical',      label: '光デジタル (TOSLINK)', short: '光音声',     color: '#c026d3', dash: '2 4',     width: 2.5 },
+        { type: 'xlr',          label: 'XLR / TRS (音響)',     short: 'XLR/TRS',    color: '#be123c', dash: '',        width: 3.0 },
+        { type: 'rca',          label: 'RCA (赤白黄)',         short: 'RCA',        color: '#e11d48', dash: '5 3',     width: 2.6 },
+        { type: 'speakercable', label: 'スピーカー線 (赤黒)',  short: 'SP線',       color: '#9f1239', dash: '7 3',     width: 2.8 },
+        { type: 'midi',         label: 'MIDIケーブル',         short: 'MIDI',       color: '#a21caf', dash: '4 4',     width: 2.4 },
+        { type: 'other',        label: 'その他',               short: 'その他',     color: '#64748b', dash: '4 4',     width: 2.5 }
+      ];
+
+      const CABLE_MAP = Object.fromEntries(CABLE_TYPES.map(c => [c.type, c]));
+
+      const NODE_WIDTH = 168;
+      const NODE_HEIGHT = 68;
+      const SAMPLE_POINTS = 25;
+      const STORAGE_KEY = 'home_cable_diagram_v1';
+
+      const ZONE_COLORS = [
+        { name: 'ブルー',   bg: '#eff6ff', border: '#93c5fd', text: '#1d4ed8' },
+        { name: 'グリーン', bg: '#ecfdf5', border: '#6ee7b7', text: '#047857' },
+        { name: 'パープル', bg: '#f5f3ff', border: '#c4b5fd', text: '#6d28d9' },
+        { name: 'アンバー', bg: '#fffbeb', border: '#fcd34d', text: '#b45309' },
+        { name: 'ローズ',   bg: '#fff1f2', border: '#fda4af', text: '#be123c' },
+        { name: 'シアン',   bg: '#ecfeff', border: '#67e8f9', text: '#0e7490' },
+        { name: 'グレー',   bg: '#f1f5f9', border: '#cbd5e1', text: '#334155' },
+        { name: 'ピンク',   bg: '#fdf2f8', border: '#f9a8d4', text: '#be185d' }
+      ];
+
+      // ==========================================
+      // 2. Application State
+      // ==========================================
+      const state = {
+        nodes: [],
+        cables: [],
+        zones: [],
+        toolMode: 'move',         // 'move' | 'connect' | 'zone'
+        cableStyle: 'messy',      // 'messy' | 'straight' | 'direct'
+        activeCableType: 'hdmi',
+        filterCableType: 'all',
+        selectedId: null,
+        selectedKind: null,       // 'node' | 'cable' | 'zone' | 'multi' | null
+        selectedNodeIds: new Set(),
+        autoAlignOnTidy: false,
+        clipboard: null,          // { nodes: [...], cables: [...], pasteCount: 0 }
+        connectFromId: null,
+        hoverNodeId: null,
+        mouseWorld: { x: 0, y: 0 },
+        view: { x: 0, y: 0, scale: 1 },
+        history: [],
+        nextId: 100
+      };
+
+      // Animation state for smooth cable morphing
+      const cableAnim = {
+        renderedPoints: new Map(), // cableId -> [{x, y}, ...]
+        startPoints: new Map(),
+        targetPoints: new Map(),
+        animating: false,
+        startTime: 0,
+        duration: 460,
+        rafId: null
+      };
+
+      // Drag / Pan / Marquee transient state
+      let draggingNode = null;
+      let draggingMulti = null; // Array of { node, startX, startY }
+      let dragStartWorld = { x: 0, y: 0 };
+      let dragOffset = { x: 0, y: 0 };
+      let dragMoved = false;
+      let isPanning = false;
+      let panStart = { x: 0, y: 0, viewX: 0, viewY: 0 };
+      let isMarquee = false;
+      let marqueeStart = { x: 0, y: 0 };
+      let isDrawingZone = false;
+      let zoneDraftStart = { x: 0, y: 0 };
+      let draggingZone = null;  // { zone, startX, startY, childNodes: [{node, startX, startY}] }
+      let resizingZone = null;  // { zone, startW, startH, startWorldX, startWorldY }
+      let pendingConfirmAction = null;
+
+      // ==========================================
+      // 3. DOM References
+      // ==========================================
+      const dom = {
+        viewport: document.getElementById('canvas-viewport'),
+        world: document.getElementById('canvas-world'),
+        marqueeBox: document.getElementById('marquee-box'),
+        zoneDraftBox: document.getElementById('zone-draft-box'),
+        zonesLayer: document.getElementById('zones-layer'),
+        toggleAutoAlign: document.getElementById('toggle-auto-align'),
+        cablesLayer: document.getElementById('cables-layer'),
+        previewLayer: document.getElementById('preview-cable-layer'),
+        labelsLayer: document.getElementById('labels-layer'),
+        nodesLayer: document.getElementById('nodes-layer'),
+        palette: document.getElementById('device-palette'),
+        cableTypeList: document.getElementById('cable-type-list'),
+        inspector: document.getElementById('inspector-panel'),
+        inventory: document.getElementById('cable-inventory'),
+        legendBar: document.getElementById('legend-bar'),
+        statNodes: document.getElementById('stat-nodes'),
+        statCables: document.getElementById('stat-cables'),
+        statusDot: document.getElementById('status-dot'),
+        statusText: document.getElementById('status-text'),
+        zoomLabel: document.getElementById('zoom-label'),
+        leftSidebar: document.getElementById('left-sidebar'),
+        rightSidebar: document.getElementById('right-sidebar'),
+        modeMove: document.getElementById('mode-move'),
+        modeConnect: document.getElementById('mode-connect'),
+        modeZone: document.getElementById('mode-zone'),
+        btnTidyStraight: document.getElementById('btn-tidy-straight'),
+        btnTidyOrtho: document.getElementById('btn-tidy-ortho'),
+        btnMakeMessy: document.getElementById('btn-make-messy'),
+        btnUndo: document.getElementById('btn-undo'),
+        btnUndoM: document.getElementById('btn-undo-m'),
+        confirmModal: document.getElementById('confirm-modal'),
+        confirmTitle: document.getElementById('confirm-title'),
+        confirmMessage: document.getElementById('confirm-message'),
+        confirmOk: document.getElementById('confirm-ok'),
+        confirmCancel: document.getElementById('confirm-cancel'),
+        toastContainer: document.getElementById('toast-container'),
+        inputLoadJson: document.getElementById('input-load-json')
+      };
+
+      // ==========================================
+      // 4. Sample Data (Typical Home Desk Setup)
+      // ==========================================
+      function createSampleData() {
+        const nodes = [
+          { id: 'n1', type: 'monitor', name: 'メインモニター', note: '27インチ 4K', x: 170, y: 70 },
+          { id: 'n2', type: 'monitor', name: 'サブモニター',   note: '24インチ 縦置き', x: 450, y: 85 },
+          { id: 'n3', type: 'speaker', name: 'スピーカー',     note: '左右ステレオ', x: 675, y: 120 },
+          { id: 'n4', type: 'pc',      name: 'デスクトップPC', note: 'メイン機', x: 280, y: 270 },
+          { id: 'n5', type: 'hub',     name: 'USBハブ',        note: 'デスク手前', x: 540, y: 295 },
+          { id: 'n6', type: 'router',  name: 'Wi-Fiルーター',  note: '光回線', x: 65, y: 310 },
+          { id: 'n7', type: 'strip',   name: '電源タップ',     note: '6口・雷ガード', x: 320, y: 465 },
+          { id: 'n8', type: 'outlet',  name: '壁コンセント',   note: 'デスク裏の壁', x: 95, y: 475 }
+        ];
+
+        const cables = [
+          { id: 'c1',  from: 'n8', to: 'n7', type: 'power', label: '主電源',     note: '', seed: 1.4, sag: 42 },
+          { id: 'c2',  from: 'n7', to: 'n4', type: 'power', label: 'PC電源',     note: '', seed: 2.7, sag: 55 },
+          { id: 'c3',  from: 'n7', to: 'n1', type: 'power', label: 'モニター電源', note: '', seed: 4.1, sag: -58 },
+          { id: 'c4',  from: 'n7', to: 'n2', type: 'power', label: 'サブ電源',   note: '', seed: 5.2, sag: 64 },
+          { id: 'c5',  from: 'n7', to: 'n6', type: 'power', label: 'ACアダプタ', note: '', seed: 3.3, sag: 38 },
+          { id: 'c6',  from: 'n4', to: 'n1', type: 'dp',    label: 'DisplayPort', note: '144Hz', seed: 6.5, sag: 48 },
+          { id: 'c7',  from: 'n4', to: 'n2', type: 'hdmi',  label: 'HDMI',       note: '', seed: 7.8, sag: -45 },
+          { id: 'c8',  from: 'n6', to: 'n4', type: 'lan',   label: 'LAN Cat6A',  note: '有線接続', seed: 8.9, sag: 52 },
+          { id: 'c9',  from: 'n4', to: 'n5', type: 'usbc',  label: 'USB-C',      note: '10Gbps', seed: 10.2, sag: 44 },
+          { id: 'c10', from: 'n4', to: 'n3', type: 'audio', label: '3.5mm音声',  note: '', seed: 11.6, sag: -50 }
+        ];
+
+        return { nodes, cables };
+      }
+
+      // ==========================================
+      // 5. Persistence & History (Undo)
+      // ==========================================
+      function saveToStorage() {
+        try {
+          const payload = {
+            nodes: state.nodes,
+            cables: state.cables,
+            zones: state.zones,
+            cableStyle: state.cableStyle
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        } catch (e) {
+          // Ignore storage errors in sandboxed iframes
+        }
+      }
+
+      function loadFromStorage() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.nodes) && Array.isArray(parsed.cables)) {
+            return parsed;
+          }
+        } catch (e) {
+          // Ignore
+        }
+        return null;
+      }
+
+      function pushHistory() {
+        const snapshot = JSON.stringify({
+          nodes: state.nodes,
+          cables: state.cables,
+          zones: state.zones,
+          cableStyle: state.cableStyle
+        });
+        state.history.push(snapshot);
+        if (state.history.length > 30) state.history.shift();
+        updateUndoButtons();
+      }
+
+      function undo() {
+        if (state.history.length === 0) return;
+        const prev = JSON.parse(state.history.pop());
+        state.nodes = prev.nodes;
+        state.cables = prev.cables;
+        state.zones = Array.isArray(prev.zones) ? prev.zones : [];
+        state.cableStyle = prev.cableStyle || 'messy';
+        state.selectedNodeIds.clear();
+        state.selectedId = null;
+        state.selectedKind = null;
+        state.connectFromId = null;
+        updateUndoButtons();
+        saveToStorage();
+        renderAll(false);
+        showToast('直前の操作を元に戻しました');
+      }
+
+      function updateUndoButtons() {
+        const disabled = state.history.length === 0;
+        dom.btnUndo.disabled = disabled;
+        dom.btnUndoM.disabled = disabled;
+      }
+
+      // ==========================================
+      // 6. Geometry & Cable Path Calculation
+      // ==========================================
+      function getNodeCenter(node) {
+        return {
+          x: node.x + NODE_WIDTH / 2,
+          y: node.y + NODE_HEIGHT / 2
+        };
+      }
+
+      // Compute anchor point on the edge of the node rectangle toward target point
+      function getEdgeAnchor(node, targetPt, offsetAlongEdge) {
+        const c = getNodeCenter(node);
+        const dx = targetPt.x - c.x;
+        const dy = targetPt.y - c.y;
+        const hw = NODE_WIDTH / 2;
+        const hh = NODE_HEIGHT / 2;
+
+        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
+          return { x: c.x, y: c.y };
+        }
+
+        const scaleX = Math.abs(dx) > 0.01 ? hw / Math.abs(dx) : Infinity;
+        const scaleY = Math.abs(dy) > 0.01 ? hh / Math.abs(dy) : Infinity;
+        const s = Math.min(scaleX, scaleY);
+
+        let ax = c.x + dx * s;
+        let ay = c.y + dy * s;
+
+        // Apply slight perpendicular offset for parallel cables
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        ax += nx * offsetAlongEdge;
+        ay += ny * offsetAlongEdge;
+
+        // Clamp softly inside node bounds
+        ax = Math.max(node.x + 8, Math.min(node.x + NODE_WIDTH - 8, ax));
+        ay = Math.max(node.y + 8, Math.min(node.y + NODE_HEIGHT - 8, ay));
+        return { x: ax, y: ay };
+      }
+
+      // Group parallel cables between same pair of nodes so they don't overlap
+      function getParallelIndexInfo(cable) {
+        const key = [cable.from, cable.to].sort().join('__');
+        const siblings = state.cables.filter(c => [c.from, c.to].sort().join('__') === key);
+        const index = siblings.findIndex(c => c.id === cable.id);
+        return { index: Math.max(0, index), count: siblings.length };
+      }
+
+      function computeAllCablePoints(style) {
+        const result = new Map();
+        const usedH = []; // { y, x1, x2 }
+        const usedV = []; // { x, y1, y2 }
+        const portSlotCounts = new Map(); // nodeId_side -> count
+
+        state.cables.forEach((cable, idx) => {
+          const pts = computeCablePoints(cable, style, { usedH, usedV, portSlotCounts, cableIdx: idx });
+          if (pts) result.set(cable.id, pts);
+        });
+        return result;
+      }
+
+      function computeCablePoints(cable, style, routingCtx = null) {
+        const fromNode = state.nodes.find(n => n.id === cable.from);
+        const toNode = state.nodes.find(n => n.id === cable.to);
+        if (!fromNode || !toNode) return null;
+
+        const { index, count } = getParallelIndexInfo(cable);
+        const parallelOffset = (index - (count - 1) / 2) * 18;
+
+        const c1 = getNodeCenter(fromNode);
+        const c2 = getNodeCenter(toNode);
+        const p1 = getEdgeAnchor(fromNode, c2, parallelOffset);
+        const p2 = getEdgeAnchor(toNode, c1, -parallelOffset);
+
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const nx = -dy / dist;
+        const ny = dx / dist;
+
+        const pts = [];
+
+        if (style === 'direct') {
+          for (let i = 0; i < SAMPLE_POINTS; i++) {
+            const t = i / (SAMPLE_POINTS - 1);
+            pts.push({
+              x: p1.x + dx * t,
+              y: p1.y + dy * t
+            });
+          }
+          return pts;
+        }
+
+        if (style === 'straight' || style === 'orthogonal') {
+          const cableIdx = routingCtx ? routingCtx.cableIdx : Math.max(0, state.cables.findIndex(c => c.id === cable.id));
+          const waypoints = routeOrthogonalAvoidingObstacles(fromNode, toNode, parallelOffset, cableIdx, routingCtx);
+          if (routingCtx && waypoints.length >= 2) {
+            recordUsedSegments(waypoints, routingCtx.usedH, routingCtx.usedV);
+          }
+          return samplePolyline(waypoints, SAMPLE_POINTS);
+        }
+
+        // Default: 'messy' (realistic tangled / droopy home cables!)
+        const seed = cable.seed || 2.5;
+        const sagBase = typeof cable.sag === 'number' ? cable.sag : 48;
+        const sagScale = Math.min(1.4, Math.max(0.55, dist / 240));
+        const sag = sagBase * sagScale;
+        const wave1Amp = (16 + (seed * 7 % 14)) * sagScale;
+        const wave2Amp = (8 + (seed * 13 % 10)) * sagScale;
+        const freq1 = 2.0 + (seed % 1.2);
+        const freq2 = 3.5 + ((seed * 1.7) % 1.5);
+
+        for (let i = 0; i < SAMPLE_POINTS; i++) {
+          const t = i / (SAMPLE_POINTS - 1);
+          // Smooth envelope that is 0 at endpoints
+          const env = Math.sin(Math.PI * t);
+          const droopY = Math.abs(sag) * 0.65 * Math.pow(env, 1.3);
+          const wobbleN =
+            sag * 0.55 * env +
+            Math.sin(t * Math.PI * freq1 + seed) * wave1Amp * env +
+            Math.cos(t * Math.PI * freq2 + seed * 2.1) * wave2Amp * env;
+
+          pts.push({
+            x: p1.x + dx * t + nx * wobbleN,
+            y: p1.y + dy * t + ny * wobbleN + droopY
+          });
+        }
+        return pts;
+      }
+
+      function segmentIntersectsRect(x1, y1, x2, y2, r) {
+        const minX = Math.min(x1, x2);
+        const maxX = Math.max(x1, x2);
+        const minY = Math.min(y1, y2);
+        const maxY = Math.max(y1, y2);
+        if (maxX <= r.left || minX >= r.right || maxY <= r.top || minY >= r.bottom) {
+          return false;
+        }
+        return true;
+      }
+
+      function pathHitsObstacles(waypoints, obstacles) {
+        for (let i = 0; i < waypoints.length - 1; i++) {
+          const a = waypoints[i];
+          const b = waypoints[i + 1];
+          for (let j = 0; j < obstacles.length; j++) {
+            if (segmentIntersectsRect(a.x, a.y, b.x, b.y, obstacles[j])) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+
+      function simplifyOrthogonal(pts) {
+        if (pts.length <= 2) return pts;
+        const out = [pts[0]];
+        for (let i = 1; i < pts.length - 1; i++) {
+          const prev = out[out.length - 1];
+          const cur = pts[i];
+          const next = pts[i + 1];
+          const sameX = Math.abs(prev.x - cur.x) < 0.5 && Math.abs(cur.x - next.x) < 0.5;
+          const sameY = Math.abs(prev.y - cur.y) < 0.5 && Math.abs(cur.y - next.y) < 0.5;
+          if (!sameX && !sameY) {
+            out.push(cur);
+          }
+        }
+        out.push(pts[pts.length - 1]);
+        return out;
+      }
+
+      function recordUsedSegments(waypoints, usedH, usedV) {
+        for (let i = 0; i < waypoints.length - 1; i++) {
+          const a = waypoints[i];
+          const b = waypoints[i + 1];
+          if (Math.abs(a.y - b.y) < 1) {
+            const x1 = Math.min(a.x, b.x);
+            const x2 = Math.max(a.x, b.x);
+            if (x2 - x1 > 2) usedH.push({ y: (a.y + b.y) / 2, x1, x2 });
+          } else if (Math.abs(a.x - b.x) < 1) {
+            const y1 = Math.min(a.y, b.y);
+            const y2 = Math.max(a.y, b.y);
+            if (y2 - y1 > 2) usedV.push({ x: (a.x + b.x) / 2, y1, y2 });
+          }
+        }
+      }
+
+      function segmentCollinearOverlap(x1, y1, x2, y2, usedH, usedV, tol = 9) {
+        if (Math.abs(y1 - y2) < 1) {
+          // Horizontal segment -> only check against other horizontal segments (crossings with vertical are fine!)
+          const y = (y1 + y2) / 2;
+          const minX = Math.min(x1, x2);
+          const maxX = Math.max(x1, x2);
+          for (let i = 0; i < usedH.length; i++) {
+            const seg = usedH[i];
+            if (Math.abs(seg.y - y) < tol) {
+              const overlap = Math.min(maxX, seg.x2) - Math.max(minX, seg.x1);
+              if (overlap > 4) return true;
+            }
+          }
+          return false;
+        }
+        if (Math.abs(x1 - x2) < 1) {
+          // Vertical segment -> only check against other vertical segments (crossings with horizontal are fine!)
+          const x = (x1 + x2) / 2;
+          const minY = Math.min(y1, y2);
+          const maxY = Math.max(y1, y2);
+          for (let i = 0; i < usedV.length; i++) {
+            const seg = usedV[i];
+            if (Math.abs(seg.x - x) < tol) {
+              const overlap = Math.min(maxY, seg.y2) - Math.max(minY, seg.y1);
+              if (overlap > 4) return true;
+            }
+          }
+          return false;
+        }
+        return false;
+      }
+
+      function pathHasCollinearOverlap(waypoints, usedH, usedV) {
+        if (!usedH || !usedV) return false;
+        for (let i = 0; i < waypoints.length - 1; i++) {
+          const a = waypoints[i];
+          const b = waypoints[i + 1];
+          if (segmentCollinearOverlap(a.x, a.y, b.x, b.y, usedH, usedV, 9)) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function routeOrthogonalAvoidingObstacles(fromNode, toNode, parallelOffset, cableIdx, routingCtx = null) {
+        const c1 = getNodeCenter(fromNode);
+        const c2 = getNodeCenter(toNode);
+        const cdx = c2.x - c1.x;
+        const cdy = c2.y - c1.y;
+
+        const pad = 16;
+        const obstacles = state.nodes
+          .filter(n => n.id !== fromNode.id && n.id !== toNode.id)
+          .map(n => ({
+            left: n.x - pad,
+            right: n.x + NODE_WIDTH + pad,
+            top: n.y - pad,
+            bottom: n.y + NODE_HEIGHT + pad
+          }));
+
+        const usedH = routingCtx ? routingCtx.usedH : [];
+        const usedV = routingCtx ? routingCtx.usedV : [];
+        const portSlotCounts = routingCtx ? routingCtx.portSlotCounts : null;
+
+        // Small deterministic lane offset so multiple cables sharing a corridor don't overlap
+        const laneShift = ((cableIdx % 7) - 3) * 11;
+        const stub = 16 + (cableIdx % 4) * 7;
+
+        function nextPortOffset(node, side, baseOffset) {
+          if (!portSlotCounts) return baseOffset;
+          const key = node.id + '_' + side;
+          const slot = portSlotCounts.get(key) || 0;
+          portSlotCounts.set(key, slot + 1);
+          // Spread ports neatly: 0, +12, -12, +24, -24...
+          const step = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1) * Math.ceil(slot / 2) * 13;
+          return baseOffset + step;
+        }
+
+        // Helper to build anchor + stub outside a given side ('left'|'right'|'top'|'bottom')
+        function makePort(node, side, offset) {
+          const nc = getNodeCenter(node);
+          if (side === 'right') {
+            const y = Math.max(node.y + 12, Math.min(node.y + NODE_HEIGHT - 12, nc.y + offset));
+            return { edge: { x: node.x + NODE_WIDTH, y }, out: { x: node.x + NODE_WIDTH + stub, y } };
+          }
+          if (side === 'left') {
+            const y = Math.max(node.y + 12, Math.min(node.y + NODE_HEIGHT - 12, nc.y + offset));
+            return { edge: { x: node.x, y }, out: { x: node.x - stub, y } };
+          }
+          if (side === 'bottom') {
+            const x = Math.max(node.x + 12, Math.min(node.x + NODE_WIDTH - 12, nc.x + offset));
+            return { edge: { x, y: node.y + NODE_HEIGHT }, out: { x, y: node.y + NODE_HEIGHT + stub } };
+          }
+          const x = Math.max(node.x + 12, Math.min(node.x + NODE_WIDTH - 12, nc.x + offset));
+          return { edge: { x, y: node.y }, out: { x, y: node.y - stub } };
+        }
+
+        // Choose natural exit/entry sides
+        const horizontalFirst = Math.abs(cdx) >= Math.abs(cdy);
+        const fromSide = horizontalFirst ? (cdx >= 0 ? 'right' : 'left') : (cdy >= 0 ? 'bottom' : 'top');
+        const toSide = horizontalFirst ? (cdx >= 0 ? 'left' : 'right') : (cdy >= 0 ? 'top' : 'bottom');
+
+        // 1. Fast path: straight line if aligned and obstacle-free
+        if (Math.abs(cdy) <= 14) {
+          const goingRight = cdx >= 0;
+          const yPos = (c1.y + c2.y) / 2 + parallelOffset;
+          const clampY1 = Math.max(fromNode.y + 12, Math.min(fromNode.y + NODE_HEIGHT - 12, yPos));
+          const clampY2 = Math.max(toNode.y + 12, Math.min(toNode.y + NODE_HEIGHT - 12, yPos));
+          const sPt = { x: goingRight ? fromNode.x + NODE_WIDTH : fromNode.x, y: clampY1 };
+          const ePt = { x: goingRight ? toNode.x : toNode.x + NODE_WIDTH, y: clampY2 };
+          if (!pathHitsObstacles([sPt, ePt], obstacles) && !pathHasCollinearOverlap([sPt, ePt], usedH, usedV)) {
+            return [sPt, ePt];
+          }
+        }
+        if (Math.abs(cdx) <= 14) {
+          const goingDown = cdy >= 0;
+          const xPos = (c1.x + c2.x) / 2 + parallelOffset;
+          const clampX1 = Math.max(fromNode.x + 12, Math.min(fromNode.x + NODE_WIDTH - 12, xPos));
+          const clampX2 = Math.max(toNode.x + 12, Math.min(toNode.x + NODE_WIDTH - 12, xPos));
+          const sPt = { x: clampX1, y: goingDown ? fromNode.y + NODE_HEIGHT : fromNode.y };
+          const ePt = { x: clampX2, y: goingDown ? toNode.y : toNode.y + NODE_HEIGHT };
+          if (!pathHitsObstacles([sPt, ePt], obstacles) && !pathHasCollinearOverlap([sPt, ePt], usedH, usedV)) {
+            return [sPt, ePt];
+          }
+        }
+
+        const pStart = makePort(fromNode, fromSide, nextPortOffset(fromNode, fromSide, parallelOffset));
+        const pEnd = makePort(toNode, toSide, nextPortOffset(toNode, toSide, parallelOffset));
+
+        // 2. Fast path: clean Z-bend if obstacle-free AND no same-direction overlap
+        let fastCandidate;
+        if (horizontalFirst) {
+          const midX = (pStart.out.x + pEnd.out.x) / 2 + laneShift * 0.8;
+          fastCandidate = [pStart.edge, { x: midX, y: pStart.edge.y }, { x: midX, y: pEnd.edge.y }, pEnd.edge];
+        } else {
+          const midY = (pStart.out.y + pEnd.out.y) / 2 + laneShift * 0.8;
+          fastCandidate = [pStart.edge, { x: pStart.edge.x, y: midY }, { x: pEnd.edge.x, y: midY }, pEnd.edge];
+        }
+        if (!pathHitsObstacles(fastCandidate, obstacles) && !pathHasCollinearOverlap(fastCandidate, usedH, usedV)) {
+          return simplifyOrthogonal(fastCandidate);
+        }
+
+        // 3. Obstacle-avoiding visibility grid + A* orthogonal search
+        const xSet = new Set([pStart.out.x, pEnd.out.x]);
+        const ySet = new Set([pStart.out.y, pEnd.out.y]);
+
+        const corridorPad = 24 + Math.abs(laneShift);
+        const allNodes = state.nodes;
+        let minAllX = Infinity, maxAllX = -Infinity, minAllY = Infinity, maxAllY = -Infinity;
+
+        allNodes.forEach(n => {
+          const l = n.x - corridorPad;
+          const r = n.x + NODE_WIDTH + corridorPad;
+          const t = n.y - corridorPad;
+          const b = n.y + NODE_HEIGHT + corridorPad;
+          xSet.add(l);
+          xSet.add(r);
+          ySet.add(t);
+          ySet.add(b);
+          minAllX = Math.min(minAllX, l);
+          maxAllX = Math.max(maxAllX, r);
+          minAllY = Math.min(minAllY, t);
+          maxAllY = Math.max(maxAllY, b);
+        });
+
+        // Add offset lanes around existing segments so parallel lines separate cleanly
+        usedV.forEach(seg => {
+          xSet.add(seg.x - 13);
+          xSet.add(seg.x + 13);
+        });
+        usedH.forEach(seg => {
+          ySet.add(seg.y - 13);
+          ySet.add(seg.y + 13);
+        });
+
+        // Outer perimeter corridors so a detour around everything always exists
+        xSet.add(minAllX - 28 + laneShift);
+        xSet.add(maxAllX + 28 + laneShift);
+        ySet.add(minAllY - 28 + laneShift);
+        ySet.add(maxAllY + 28 + laneShift);
+
+        const xsRaw = Array.from(xSet).sort((a, b) => a - b);
+        const ysRaw = Array.from(ySet).sort((a, b) => a - b);
+
+        // Add midpoints between adjacent coordinates for natural central corridors
+        const xsWithMids = [];
+        for (let i = 0; i < xsRaw.length; i++) {
+          xsWithMids.push(xsRaw[i]);
+          if (i < xsRaw.length - 1 && xsRaw[i + 1] - xsRaw[i] > 36) {
+            xsWithMids.push((xsRaw[i] + xsRaw[i + 1]) / 2 + laneShift * 0.5);
+          }
+        }
+        const ysWithMids = [];
+        for (let i = 0; i < ysRaw.length; i++) {
+          ysWithMids.push(ysRaw[i]);
+          if (i < ysRaw.length - 1 && ysRaw[i + 1] - ysRaw[i] > 36) {
+            ysWithMids.push((ysRaw[i] + ysRaw[i + 1]) / 2 + laneShift * 0.5);
+          }
+        }
+
+        // Deduplicate near-identical coordinates while keeping exact start/end ports
+        function dedupe(arr, keepA, keepB) {
+          arr.sort((a, b) => a - b);
+          const out = [];
+          for (const v of arr) {
+            if (out.length === 0 || Math.abs(v - out[out.length - 1]) > 2 || v === keepA || v === keepB) {
+              out.push(v);
+            }
+          }
+          return out;
+        }
+
+        const xs = dedupe(xsWithMids, pStart.out.x, pEnd.out.x);
+        const ys = dedupe(ysWithMids, pStart.out.y, pEnd.out.y);
+
+        const sxIdx = xs.findIndex(v => Math.abs(v - pStart.out.x) < 0.5);
+        const syIdx = ys.findIndex(v => Math.abs(v - pStart.out.y) < 0.5);
+        const exIdx = xs.findIndex(v => Math.abs(v - pEnd.out.x) < 0.5);
+        const eyIdx = ys.findIndex(v => Math.abs(v - pEnd.out.y) < 0.5);
+
+        if (sxIdx === -1 || syIdx === -1 || exIdx === -1 || eyIdx === -1) {
+          return simplifyOrthogonal(fastCandidate);
+        }
+
+        // Also treat fromNode and toNode interiors (slightly shrunk) as blocked during grid walk
+        const allBlockers = obstacles.concat([
+          { left: fromNode.x + 2, right: fromNode.x + NODE_WIDTH - 2, top: fromNode.y + 2, bottom: fromNode.y + NODE_HEIGHT - 2 },
+          { left: toNode.x + 2, right: toNode.x + NODE_WIDTH - 2, top: toNode.y + 2, bottom: toNode.y + NODE_HEIGHT - 2 }
+        ]);
+
+        const W = xs.length;
+        const H = ys.length;
+        // State key: (y * W + x) * 3 + dir (0=none, 1=horiz, 2=vert)
+        const totalStates = W * H * 3;
+        const gScore = new Float64Array(totalStates).fill(Infinity);
+        const cameFrom = new Int32Array(totalStates).fill(-1);
+        const closed = new Uint8Array(totalStates);
+
+        const startKey = (syIdx * W + sxIdx) * 3 + 0;
+        gScore[startKey] = 0;
+
+        // Simple binary min-heap for fast A*
+        const heapKeys = [startKey];
+        const heapF = [Math.abs(xs[exIdx] - xs[sxIdx]) + Math.abs(ys[eyIdx] - ys[syIdx])];
+
+        function heapPush(key, f) {
+          heapKeys.push(key);
+          heapF.push(f);
+          let i = heapKeys.length - 1;
+          while (i > 0) {
+            const p = (i - 1) >> 1;
+            if (heapF[p] <= heapF[i]) break;
+            [heapKeys[p], heapKeys[i]] = [heapKeys[i], heapKeys[p]];
+            [heapF[p], heapF[i]] = [heapF[i], heapF[p]];
+            i = p;
+          }
+        }
+
+        function heapPop() {
+          const top = heapKeys[0];
+          const lastK = heapKeys.pop();
+          const lastF = heapF.pop();
+          if (heapKeys.length > 0) {
+            heapKeys[0] = lastK;
+            heapF[0] = lastF;
+            let i = 0;
+            const n = heapKeys.length;
+            while (true) {
+              let smallest = i;
+              const l = i * 2 + 1;
+              const r = i * 2 + 2;
+              if (l < n && heapF[l] < heapF[smallest]) smallest = l;
+              if (r < n && heapF[r] < heapF[smallest]) smallest = r;
+              if (smallest === i) break;
+              [heapKeys[i], heapKeys[smallest]] = [heapKeys[smallest], heapKeys[i]];
+              [heapF[i], heapF[smallest]] = [heapF[smallest], heapF[i]];
+              i = smallest;
+            }
+          }
+          return top;
+        }
+
+        const dirs = [
+          { dx: 1, dy: 0, dir: 1 },
+          { dx: -1, dy: 0, dir: 1 },
+          { dx: 0, dy: 1, dir: 2 },
+          { dx: 0, dy: -1, dir: 2 }
+        ];
+
+        const BEND_PENALTY = 42;
+        let goalKey = -1;
+        let iterations = 0;
+        const MAX_ITER = 6000;
+
+        while (heapKeys.length > 0 && iterations++ < MAX_ITER) {
+          const curKey = heapPop();
+          if (closed[curKey]) continue;
+          closed[curKey] = 1;
+
+          const curDir = curKey % 3;
+          const cell = (curKey - curDir) / 3;
+          const cx = cell % W;
+          const cy = (cell - cx) / W;
+
+          if (cx === exIdx && cy === eyIdx) {
+            goalKey = curKey;
+            break;
+          }
+
+          const curX = xs[cx];
+          const curY = ys[cy];
+          const curG = gScore[curKey];
+
+          for (let d = 0; d < 4; d++) {
+            const nx = cx + dirs[d].dx;
+            const ny = cy + dirs[d].dy;
+            if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+
+            const nextX = xs[nx];
+            const nextY = ys[ny];
+
+            // Check segment against all obstacles
+            let blocked = false;
+            for (let b = 0; b < allBlockers.length; b++) {
+              if (segmentIntersectsRect(curX, curY, nextX, nextY, allBlockers[b])) {
+                blocked = true;
+                break;
+              }
+            }
+            if (blocked) continue;
+
+            const nDir = dirs[d].dir;
+            const nKey = (ny * W + nx) * 3 + nDir;
+            if (closed[nKey]) continue;
+
+            const stepDist = Math.abs(nextX - curX) + Math.abs(nextY - curY);
+            const bendCost = (curDir !== 0 && curDir !== nDir) ? BEND_PENALTY : 0;
+            // Heavy penalty for overlapping an existing cable in the SAME direction (perpendicular crossings have 0 penalty!)
+            const overlapPenalty = segmentCollinearOverlap(curX, curY, nextX, nextY, usedH, usedV, 9) ? 4500 : 0;
+            const tentativeG = curG + stepDist + bendCost + overlapPenalty;
+
+            if (tentativeG < gScore[nKey]) {
+              gScore[nKey] = tentativeG;
+              cameFrom[nKey] = curKey;
+              const h = Math.abs(xs[exIdx] - nextX) + Math.abs(ys[eyIdx] - nextY);
+              heapPush(nKey, tentativeG + h);
+            }
+          }
+        }
+
+        if (goalKey === -1) {
+          return simplifyOrthogonal(fastCandidate);
+        }
+
+        // Reconstruct path
+        const gridPts = [];
+        let k = goalKey;
+        while (k !== -1) {
+          const dir = k % 3;
+          const cell = (k - dir) / 3;
+          const x = xs[cell % W];
+          const y = ys[(cell - (cell % W)) / W];
+          gridPts.push({ x, y });
+          k = cameFrom[k];
+        }
+        gridPts.reverse();
+
+        const fullPath = [pStart.edge, ...gridPts, pEnd.edge];
+        return simplifyOrthogonal(fullPath);
+      }
+
+      function samplePolyline(waypoints, count) {
+        const segLengths = [];
+        let total = 0;
+        for (let i = 0; i < waypoints.length - 1; i++) {
+          const len = Math.hypot(waypoints[i + 1].x - waypoints[i].x, waypoints[i + 1].y - waypoints[i].y);
+          segLengths.push(len);
+          total += len;
+        }
+        if (total < 0.001) {
+          return Array.from({ length: count }, () => ({ x: waypoints[0].x, y: waypoints[0].y }));
+        }
+
+        const result = [];
+        for (let i = 0; i < count; i++) {
+          const targetDist = (i / (count - 1)) * total;
+          let acc = 0;
+          let placed = false;
+          for (let s = 0; s < segLengths.length; s++) {
+            const segLen = segLengths[s];
+            if (acc + segLen >= targetDist || s === segLengths.length - 1) {
+              const localT = segLen > 0.001 ? Math.min(1, Math.max(0, (targetDist - acc) / segLen)) : 0;
+              result.push({
+                x: waypoints[s].x + (waypoints[s + 1].x - waypoints[s].x) * localT,
+                y: waypoints[s].y + (waypoints[s + 1].y - waypoints[s].y) * localT
+              });
+              placed = true;
+              break;
+            }
+            acc += segLen;
+          }
+          if (!placed) result.push({ ...waypoints[waypoints.length - 1] });
+        }
+        return result;
+      }
+
+      function pointsToSvgPath(pts) {
+        if (!pts || pts.length < 2) return '';
+        let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+        for (let i = 1; i < pts.length; i++) {
+          d += ` L ${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)}`;
+        }
+        return d;
+      }
+
+      function calcLabelWidth(text) {
+        const visualLen = Array.from(String(text || '')).reduce(
+          (acc, ch) => acc + (ch.charCodeAt(0) > 255 ? 10.5 : 6.4),
+          0
+        );
+        return Math.max(40, visualLen + 16);
+      }
+
+      function rectsOverlap(a, b, pad) {
+        return !(
+          a.right + pad <= b.left ||
+          a.left - pad >= b.right ||
+          a.bottom + pad <= b.top ||
+          a.top - pad >= b.bottom
+        );
+      }
+
+      function makeLabelRect(cx, cy, w, h) {
+        return { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2 };
+      }
+
+      function placeNonOverlappingLabel(pts, pillW, pillH, placedLabels) {
+        if (!pts || pts.length === 0) return { x: 0, y: 0 };
+
+        const nodeRects = state.nodes.map(n => ({
+          left: n.x,
+          right: n.x + NODE_WIDTH,
+          top: n.y,
+          bottom: n.y + NODE_HEIGHT
+        }));
+
+        const startIdx = Math.max(1, Math.floor(pts.length * 0.14));
+        const endIdx = Math.min(pts.length - 2, Math.ceil(pts.length * 0.86));
+        const midIdx = (pts.length - 1) / 2;
+
+        // Pass 1: Evaluate candidate points directly on the cable path
+        let bestClean = null;
+        let bestCleanScore = -Infinity;
+        let bestFallback = pts[Math.floor(midIdx)];
+        let bestFallbackOverlap = Infinity;
+
+        for (let i = startIdx; i <= endIdx; i++) {
+          const p = pts[i];
+          const r = makeLabelRect(p.x, p.y, pillW, pillH);
+
+          let hitsLabel = false;
+          for (let j = 0; j < placedLabels.length; j++) {
+            if (rectsOverlap(r, placedLabels[j], 5)) {
+              hitsLabel = true;
+              break;
+            }
+          }
+
+          let hitsNode = false;
+          let minNodeClear = Infinity;
+          for (let j = 0; j < nodeRects.length; j++) {
+            const nr = nodeRects[j];
+            if (rectsOverlap(r, nr, 4)) hitsNode = true;
+            const dx = Math.max(nr.left - p.x, 0, p.x - nr.right);
+            const dy = Math.max(nr.top - p.y, 0, p.y - nr.bottom);
+            const dist = Math.hypot(dx, dy);
+            if (dist < minNodeClear) minNodeClear = dist;
+          }
+
+          const centerDist = Math.abs(i - midIdx);
+          if (!hitsLabel && !hitsNode) {
+            const score = Math.min(minNodeClear, 48) * 2.5 - centerDist * 1.1;
+            if (score > bestCleanScore) {
+              bestCleanScore = score;
+              bestClean = p;
+            }
+          } else {
+            const penalty = (hitsLabel ? 100 : 0) + (hitsNode ? 60 : 0) + centerDist;
+            if (penalty < bestFallbackOverlap) {
+              bestFallbackOverlap = penalty;
+              bestFallback = p;
+            }
+          }
+        }
+
+        if (bestClean) {
+          placedLabels.push(makeLabelRect(bestClean.x, bestClean.y, pillW, pillH));
+          return bestClean;
+        }
+
+        // Pass 2: If every point on the cable overlaps an existing label or node, nudge slightly outward
+        const offsets = [
+          { dx: 0, dy: -24 }, { dx: 0, dy: 24 },
+          { dx: 0, dy: -46 }, { dx: 0, dy: 46 },
+          { dx: 36, dy: -22 }, { dx: -36, dy: -22 },
+          { dx: 36, dy: 22 }, { dx: -36, dy: 22 },
+          { dx: 54, dy: 0 }, { dx: -54, dy: 0 },
+          { dx: 0, dy: -68 }, { dx: 0, dy: 68 }
+        ];
+
+        const base = bestFallback;
+        for (let k = 0; k < offsets.length; k++) {
+          const cx = base.x + offsets[k].dx;
+          const cy = base.y + offsets[k].dy;
+          const r = makeLabelRect(cx, cy, pillW, pillH);
+          const overlapLabel = placedLabels.some(pl => rectsOverlap(r, pl, 5));
+          const overlapNode = nodeRects.some(nr => rectsOverlap(r, nr, 3));
+          if (!overlapLabel && !overlapNode) {
+            placedLabels.push(r);
+            return { x: cx, y: cy };
+          }
+        }
+
+        // Pass 3: At minimum avoid overlapping any existing label
+        for (let k = 0; k < offsets.length; k++) {
+          const cx = base.x + offsets[k].dx;
+          const cy = base.y + offsets[k].dy;
+          const r = makeLabelRect(cx, cy, pillW, pillH);
+          if (!placedLabels.some(pl => rectsOverlap(r, pl, 4))) {
+            placedLabels.push(r);
+            return { x: cx, y: cy };
+          }
+        }
+
+        placedLabels.push(makeLabelRect(base.x, base.y, pillW, pillH));
+        return base;
+      }
+
+      // ==========================================
+      // 7. Smooth Morph Animation for Tidy Button
+      // ==========================================
+      function animateCablesToCurrentStyle() {
+        if (cableAnim.rafId) {
+          cancelAnimationFrame(cableAnim.rafId);
+          cableAnim.rafId = null;
+        }
+
+        cableAnim.startPoints.clear();
+        cableAnim.targetPoints.clear();
+
+        const targetMap = computeAllCablePoints(state.cableStyle);
+        state.cables.forEach(cable => {
+          const target = targetMap.get(cable.id);
+          if (!target) return;
+          const current = cableAnim.renderedPoints.get(cable.id) || target;
+          cableAnim.startPoints.set(cable.id, current.map(p => ({ ...p })));
+          cableAnim.targetPoints.set(cable.id, target);
+        });
+
+        cableAnim.animating = true;
+        cableAnim.startTime = performance.now();
+
+        function step(now) {
+          const elapsed = now - cableAnim.startTime;
+          const rawT = Math.min(1, elapsed / cableAnim.duration);
+          // Ease out cubic
+          const t = 1 - Math.pow(1 - rawT, 3);
+
+          state.cables.forEach(cable => {
+            const sp = cableAnim.startPoints.get(cable.id);
+            const tp = cableAnim.targetPoints.get(cable.id);
+            if (!sp || !tp) return;
+            const interp = [];
+            for (let i = 0; i < tp.length; i++) {
+              const a = sp[i] || tp[i];
+              const b = tp[i];
+              interp.push({
+                x: a.x + (b.x - a.x) * t,
+                y: a.y + (b.y - a.y) * t
+              });
+            }
+            cableAnim.renderedPoints.set(cable.id, interp);
+          });
+
+          renderCablesOnly();
+
+          if (rawT < 1) {
+            cableAnim.rafId = requestAnimationFrame(step);
+          } else {
+            cableAnim.animating = false;
+            cableAnim.rafId = null;
+          }
+        }
+
+        cableAnim.rafId = requestAnimationFrame(step);
+      }
+
+      function snapCablesImmediate() {
+        if (cableAnim.rafId) {
+          cancelAnimationFrame(cableAnim.rafId);
+          cableAnim.rafId = null;
+          cableAnim.animating = false;
+        }
+        const ptsMap = computeAllCablePoints(state.cableStyle);
+        state.cables.forEach(cable => {
+          const pts = ptsMap.get(cable.id);
+          if (pts) cableAnim.renderedPoints.set(cable.id, pts);
+        });
+      }
+
+      // ==========================================
+      // 8. Rendering Functions
+      // ==========================================
+      function updateWorldTransform() {
+        dom.world.style.transform = `translate(${state.view.x}px, ${state.view.y}px) scale(${state.view.scale})`;
+        dom.zoomLabel.textContent = `${Math.round(state.view.scale * 100)}%`;
+      }
+
+      function renderPalette() {
+        dom.palette.innerHTML = DEVICE_TYPES.map(d => `
+          <button
+            data-add-device="${d.type}"
+            class="flex items-center gap-2 px-2 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-blue-300 active:scale-[0.98] transition text-left group"
+          >
+            <span class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style="background:${d.bg}; color:${d.color}; border: 1px solid ${d.border}">
+              <i data-lucide="${d.icon}" class="w-3.5 h-3.5"></i>
+            </span>
+            <span class="text-[11px] font-semibold text-slate-700 group-hover:text-slate-900 leading-tight truncate">${d.short}</span>
+          </button>
+        `).join('');
+      }
+
+      function renderCableTypes() {
+        dom.cableTypeList.innerHTML = CABLE_TYPES.map(c => {
+          const active = state.activeCableType === c.type;
+          const dashSvg = c.dash ? `stroke-dasharray="${c.dash}"` : '';
+          return `
+            <button
+              data-select-cable-type="${c.type}"
+              class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-left transition ${
+                active
+                  ? 'bg-blue-50 border-blue-400 text-blue-900 shadow-xs'
+                  : 'bg-white border-slate-200/80 text-slate-700 hover:bg-slate-50'
+              }"
+            >
+              <span class="flex items-center gap-2 min-w-0">
+                <svg width="24" height="10" class="shrink-0">
+                  <line x1="1" y1="5" x2="23" y2="5" stroke="${c.color}" stroke-width="${c.width}" ${dashSvg} stroke-linecap="round" />
+                </svg>
+                <span class="text-xs font-medium truncate">${c.label}</span>
+              </span>
+              ${active ? '<span class="w-2 h-2 rounded-full bg-blue-600 shrink-0"></span>' : ''}
+            </button>
+          `;
+        }).join('');
+      }
+
+      function renderLegend() {
+        const usedTypes = new Set(state.cables.map(c => c.type));
+        let html = `<span class="text-[11px] font-semibold text-slate-400 mr-1">強調表示:</span>`;
+        html += `<button data-filter="all" class="filter-chip px-2 py-0.5 rounded-md text-[11px] font-semibold transition ${
+          state.filterCableType === 'all' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+        }">すべて (${state.cables.length})</button>`;
+
+        CABLE_TYPES.forEach(c => {
+          if (!usedTypes.has(c.type)) return;
+          const count = state.cables.filter(x => x.type === c.type).length;
+          const active = state.filterCableType === c.type;
+          html += `
+            <button data-filter="${c.type}" class="filter-chip px-2 py-0.5 rounded-md text-[11px] font-semibold flex items-center gap-1.5 transition border ${
+              active
+                ? 'bg-white text-slate-900 border-slate-400 shadow-xs ring-1 ring-slate-300'
+                : 'bg-white/70 text-slate-600 border-slate-200 hover:bg-white'
+            }">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${c.color}"></span>
+              <span>${c.short}</span>
+              <span class="text-[10px] opacity-70">${count}</span>
+            </button>
+          `;
+        });
+        dom.legendBar.innerHTML = html;
+      }
+
+      function hexToRgba(hex, alpha) {
+        const clean = String(hex || '#eff6ff').replace('#', '');
+        const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
+        const num = parseInt(full, 16);
+        if (Number.isNaN(num)) return `rgba(239, 246, 255, ${alpha})`;
+        return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
+      }
+
+      function renderZones() {
+        dom.zonesLayer.innerHTML = state.zones.map(z => {
+          const isSelected = state.selectedKind === 'zone' && state.selectedId === z.id;
+          const bgRgba = hexToRgba(z.bg || '#eff6ff', 0.58);
+          const borderColor = isSelected ? '#2563eb' : (z.border || '#93c5fd');
+          const textColor = z.text || '#1d4ed8';
+          return `
+            <div
+              data-zone-id="${z.id}"
+              class="zone-box absolute pointer-events-none ${isSelected ? 'selected' : ''}"
+              style="left:${z.x}px; top:${z.y}px; width:${z.w}px; height:${z.h}px; background:${bgRgba}; border-color:${borderColor};"
+            >
+              <div
+                data-zone-header="${z.id}"
+                class="zone-header pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-tl-[14px] rounded-br-xl text-xs font-bold shadow-2xs select-none"
+                style="background:${z.bg || '#eff6ff'}; color:${textColor}; border-right:1.5px solid ${borderColor}; border-bottom:1.5px solid ${borderColor};"
+                title="ドラッグで領域と中の機器を移動・クリックで名前や色を変更"
+              >
+                <i data-lucide="layers" class="w-3.5 h-3.5 shrink-0"></i>
+                <span class="truncate max-w-[200px]">${escapeHtml(z.name || '領域')}</span>
+              </div>
+              <div
+                data-zone-resize="${z.id}"
+                class="zone-resize-handle pointer-events-auto absolute bottom-0 right-0 w-5 h-5 flex items-end justify-end p-1 opacity-70 hover:opacity-100"
+                title="ドラッグで領域のサイズを変更"
+              >
+                <span class="w-2.5 h-2.5 border-r-2 border-b-2 rounded-br-xs" style="border-color:${textColor};"></span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function renderNodes() {
+        dom.nodesLayer.innerHTML = state.nodes.map(node => {
+          const def = DEVICE_MAP[node.type] || DEVICE_MAP.pc;
+          const isSelected = (state.selectedKind === 'node' && state.selectedId === node.id) || state.selectedNodeIds.has(node.id);
+          const isConnectSource = state.connectFromId === node.id;
+          const isConnectHover = state.toolMode === 'connect' && state.connectFromId && state.hoverNodeId === node.id && state.connectFromId !== node.id;
+          const connCount = state.cables.filter(c => c.from === node.id || c.to === node.id).length;
+
+          return `
+            <div
+              data-node-id="${node.id}"
+              class="device-node pointer-events-auto absolute rounded-xl bg-white border-2 px-3 py-2 flex items-center gap-2.5 shadow-sm ${
+                isSelected ? 'selected' : ''
+              } ${isConnectSource ? 'connect-source' : ''} ${isConnectHover ? 'connect-hover' : ''}"
+              style="left:${node.x}px; top:${node.y}px; width:${NODE_WIDTH}px; height:${NODE_HEIGHT}px; border-color:${isSelected ? '#2563eb' : def.border};"
+            >
+              <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 overflow-hidden" style="background:${def.bg}; color:${def.color};">
+                ${node.customImage
+                  ? `<img src="${escapeAttr(node.customImage)}" alt="${escapeAttr(node.name)}" class="w-full h-full object-cover" />`
+                  : `<i data-lucide="${def.icon}" class="w-5 h-5"></i>`}
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="text-xs font-bold text-slate-800 truncate leading-tight">${escapeHtml(node.name)}</div>
+                <div class="text-[10px] text-slate-400 truncate mt-0.5">${escapeHtml(node.note || def.label)}</div>
+              </div>
+              <span class="absolute -top-2 -right-2 min-w-[20px] h-5 px-1 rounded-full bg-slate-800 text-white text-[10px] font-bold flex items-center justify-center shadow-xs" title="接続ケーブル数">${connCount}</span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function renderCablesOnly() {
+        let cablesSvg = '';
+        let labelsSvg = '';
+        const placedLabels = [];
+
+        state.cables.forEach(cable => {
+          const pts = cableAnim.renderedPoints.get(cable.id) || computeCablePoints(cable, state.cableStyle);
+          if (!pts) return;
+          const def = CABLE_MAP[cable.type] || CABLE_MAP.other;
+          const isSelected = state.selectedKind === 'cable' && state.selectedId === cable.id;
+          const isDimmed = state.filterCableType !== 'all' && state.filterCableType !== cable.type && !isSelected;
+          const d = pointsToSvgPath(pts);
+          const opacity = isDimmed ? 0.16 : (isSelected ? 1 : 0.92);
+          const strokeWidth = isSelected ? def.width + 2 : def.width;
+          const dashAttr = def.dash ? `stroke-dasharray="${def.dash}"` : '';
+
+          // Glow under selected cable
+          if (isSelected) {
+            cablesSvg += `<path d="${d}" fill="none" stroke="${def.color}" stroke-opacity="0.24" stroke-width="${strokeWidth + 7}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
+          }
+
+          cablesSvg += `
+            <path d="${d}" class="cable-hit" data-cable-id="${cable.id}" />
+            <path d="${d}" class="cable-path" stroke="${def.color}" stroke-width="${strokeWidth}" stroke-opacity="${opacity}" ${dashAttr} />
+          `;
+
+          // Endpoints dots
+          const pStart = pts[0];
+          const pEnd = pts[pts.length - 1];
+          cablesSvg += `
+            <circle cx="${pStart.x.toFixed(1)}" cy="${pStart.y.toFixed(1)}" r="${isSelected ? 4.5 : 3.5}" fill="${def.color}" fill-opacity="${opacity}" pointer-events="none" />
+            <circle cx="${pEnd.x.toFixed(1)}" cy="${pEnd.y.toFixed(1)}" r="${isSelected ? 4.5 : 3.5}" fill="${def.color}" fill-opacity="${opacity}" pointer-events="none" />
+          `;
+
+          // Cable Label Pill placed without overlapping nodes or other cable labels
+          if (!isDimmed) {
+            const labelText = cable.label || def.short;
+            const pillW = calcLabelWidth(labelText);
+            const mid = placeNonOverlappingLabel(pts, pillW, 20, placedLabels);
+            labelsSvg += `
+              <g class="cable-label-group" data-cable-id="${cable.id}" transform="translate(${mid.x.toFixed(1)}, ${mid.y.toFixed(1)})" filter="url(#label-shadow)">
+                <rect x="${(-pillW / 2).toFixed(1)}" y="-10" width="${pillW.toFixed(1)}" height="20" rx="10"
+                  fill="${isSelected ? def.color : '#ffffff'}"
+                  stroke="${def.color}" stroke-width="${isSelected ? 2 : 1.3}" />
+                <text x="0" y="3.5" text-anchor="middle" font-size="10" font-weight="700"
+                  fill="${isSelected ? '#ffffff' : '#1e293b'}">${escapeHtml(labelText)}</text>
+              </g>
+            `;
+          }
+        });
+
+        dom.cablesLayer.innerHTML = cablesSvg;
+        dom.labelsLayer.innerHTML = labelsSvg;
+      }
+
+      function renderPreviewCable() {
+        if (state.toolMode !== 'connect' || !state.connectFromId) {
+          dom.previewLayer.innerHTML = '';
+          return;
+        }
+        const fromNode = state.nodes.find(n => n.id === state.connectFromId);
+        if (!fromNode) {
+          dom.previewLayer.innerHTML = '';
+          return;
+        }
+        const start = getNodeCenter(fromNode);
+        const end = state.mouseWorld;
+        const def = CABLE_MAP[state.activeCableType] || CABLE_MAP.hdmi;
+        dom.previewLayer.innerHTML = `
+          <line x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}"
+            stroke="${def.color}" stroke-width="3" stroke-dasharray="6 5" stroke-linecap="round" opacity="0.8" pointer-events="none" />
+          <circle cx="${end.x}" cy="${end.y}" r="5" fill="${def.color}" opacity="0.8" pointer-events="none" />
+        `;
+      }
+
+      function renderInspector() {
+        if (state.selectedKind === 'multi' && state.selectedNodeIds.size > 0) {
+          const count = state.selectedNodeIds.size;
+          dom.inspector.innerHTML = `
+            <div class="rounded-xl border border-blue-200 bg-blue-50/50 p-3 space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <span class="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center text-xs font-bold">${count}</span>
+                  <span class="text-xs font-bold text-slate-800">機器を一括選択中</span>
+                </div>
+                <button id="insp-clear-multi" class="text-[11px] font-semibold text-slate-500 hover:text-slate-800">解除</button>
+              </div>
+              <p class="text-[11px] text-slate-600 leading-relaxed">選択中の機器をドラッグするとまとめて移動できます。</p>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="insp-align-h" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 flex items-center justify-center gap-1 transition">
+                  <i data-lucide="align-center-horizontal" class="w-3.5 h-3.5"></i>横に揃える
+                </button>
+                <button id="insp-align-v" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 flex items-center justify-center gap-1 transition">
+                  <i data-lucide="align-center-vertical" class="w-3.5 h-3.5"></i>縦に揃える
+                </button>
+              </div>
+              <button id="insp-delete-multi" class="w-full px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>選択中の ${count}個を削除
+              </button>
+            </div>
+          `;
+          document.getElementById('insp-clear-multi').addEventListener('click', () => {
+            state.selectedNodeIds.clear();
+            state.selectedKind = null;
+            state.selectedId = null;
+            renderAll(false);
+          });
+          document.getElementById('insp-align-h').addEventListener('click', () => alignSelectedNodes('horizontal'));
+          document.getElementById('insp-align-v').addEventListener('click', () => alignSelectedNodes('vertical'));
+          document.getElementById('insp-delete-multi').addEventListener('click', deleteSelectedNodes);
+          return;
+        }
+
+        if (!state.selectedId || !state.selectedKind) {
+          dom.inspector.innerHTML = `
+            <div class="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 text-center space-y-1.5">
+              <div class="w-9 h-9 rounded-full bg-white border border-slate-200 flex items-center justify-center mx-auto text-slate-400">
+                <i data-lucide="mouse-pointer-click" class="w-4 h-4"></i>
+              </div>
+              <p class="text-xs font-semibold text-slate-700">機器やケーブルを選択</p>
+              <p class="text-[11px] text-slate-500 leading-relaxed">クリックで編集・画像貼付。<br>右クリックしながらドラッグで一括選択できます。</p>
+            </div>
+          `;
+          return;
+        }
+
+        if (state.selectedKind === 'node') {
+          const node = state.nodes.find(n => n.id === state.selectedId);
+          if (!node) return;
+          const def = DEVICE_MAP[node.type] || DEVICE_MAP.pc;
+          const connected = state.cables.filter(c => c.from === node.id || c.to === node.id);
+
+          dom.inspector.innerHTML = `
+            <div class="rounded-xl border border-blue-200 bg-blue-50/40 p-3 space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <span class="w-7 h-7 rounded-lg flex items-center justify-center" style="background:${def.bg}; color:${def.color}; border:1px solid ${def.border}">
+                    <i data-lucide="${def.icon}" class="w-4 h-4"></i>
+                  </span>
+                  <span class="text-xs font-bold text-slate-800">機器の設定</span>
+                </div>
+                <button id="insp-delete-node" class="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 transition" title="この機器を削除">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+
+              <div class="space-y-2">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">名前</label>
+                  <input id="insp-node-name" type="text" value="${escapeAttr(node.name)}" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">種類</label>
+                  <select id="insp-node-type" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    ${DEVICE_TYPES.map(d => `<option value="${d.type}" ${d.type === node.type ? 'selected' : ''}>${d.label}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">メモ（型番・場所など）</label>
+                  <input id="insp-node-note" type="text" value="${escapeAttr(node.note || '')}" placeholder="例：デスク左・27インチ" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+
+                <!-- Custom Image Upload / Paste -->
+                <div class="pt-1">
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">アイコン画像（写真・イラスト貼付）</label>
+                  <div class="flex items-center gap-2 bg-white rounded-lg border border-slate-200 p-2">
+                    <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 overflow-hidden border border-slate-200" style="background:${def.bg}; color:${def.color};">
+                      ${node.customImage
+                        ? `<img src="${escapeAttr(node.customImage)}" alt="プレビュー" class="w-full h-full object-cover" />`
+                        : `<i data-lucide="${def.icon}" class="w-5 h-5"></i>`}
+                    </div>
+                    <div class="flex-1 min-w-0 space-y-1">
+                      <div class="flex items-center gap-1 flex-wrap">
+                        <button id="insp-upload-img" type="button" class="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1 transition">
+                          <i data-lucide="image-plus" class="w-3 h-3"></i>画像を選択
+                        </button>
+                        ${node.customImage ? `
+                        <button id="insp-reset-img" type="button" class="px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-semibold transition">
+                          戻す
+                        </button>` : ''}
+                      </div>
+                      <p class="text-[10px] text-slate-400 leading-tight">選択中に Ctrl+V でも画像貼付OK</p>
+                    </div>
+                    <input id="insp-img-file" type="file" accept="image/*" class="hidden" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="pt-2 border-t border-blue-200/60 flex items-center justify-between">
+                <span class="text-[11px] text-slate-500">接続中のケーブル：<strong>${connected.length}本</strong></span>
+                <button id="insp-start-connect" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold flex items-center gap-1 transition">
+                  <i data-lucide="plus" class="w-3 h-3"></i>ここから配線
+                </button>
+              </div>
+            </div>
+          `;
+
+          document.getElementById('insp-node-name').addEventListener('input', e => {
+            node.name = e.target.value;
+            renderNodes();
+            renderInventory();
+            saveToStorage();
+            lucide.createIcons();
+          });
+          document.getElementById('insp-node-type').addEventListener('change', e => {
+            pushHistory();
+            node.type = e.target.value;
+            renderAll(false);
+          });
+          document.getElementById('insp-node-note').addEventListener('input', e => {
+            node.note = e.target.value;
+            renderNodes();
+            saveToStorage();
+            lucide.createIcons();
+          });
+          document.getElementById('insp-upload-img').addEventListener('click', () => {
+            const fileInput = document.getElementById('insp-img-file');
+            if (fileInput) fileInput.click();
+          });
+          document.getElementById('insp-img-file').addEventListener('change', e => {
+            const file = e.target.files && e.target.files[0];
+            if (file) applyImageFileToNode(node, file);
+            e.target.value = '';
+          });
+          const resetImgBtn = document.getElementById('insp-reset-img');
+          if (resetImgBtn) {
+            resetImgBtn.addEventListener('click', () => {
+              pushHistory();
+              node.customImage = null;
+              saveToStorage();
+              renderAll(false);
+              showToast('標準アイコンに戻しました');
+            });
+          }
+          document.getElementById('insp-delete-node').addEventListener('click', () => deleteNode(node.id));
+          document.getElementById('insp-start-connect').addEventListener('click', () => {
+            setToolMode('connect');
+            state.connectFromId = node.id;
+            renderNodes();
+            updateStatusBanner();
+            lucide.createIcons();
+          });
+          return;
+        }
+
+        if (state.selectedKind === 'zone') {
+          const zone = state.zones.find(z => z.id === state.selectedId);
+          if (!zone) return;
+          const insideCount = state.nodes.filter(n => isNodeInsideZone(n, zone)).length;
+
+          dom.inspector.innerHTML = `
+            <div class="rounded-xl border border-violet-200 bg-violet-50/40 p-3 space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <span class="w-6 h-6 rounded-md border-2 border-dashed" style="background:${escapeAttr(zone.bg)}; border-color:${escapeAttr(zone.border)}"></span>
+                  <span class="text-xs font-bold text-slate-800">領域の設定</span>
+                </div>
+                <button id="insp-delete-zone" class="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 transition" title="この領域枠を削除（中の機器は残ります）">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+
+              <div class="space-y-2.5">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">領域名</label>
+                  <input id="insp-zone-name" type="text" value="${escapeAttr(zone.name)}" placeholder="例：デスク周り・テレビ裏" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1.5">背景色</label>
+                  <div class="grid grid-cols-4 gap-1.5 mb-2">
+                    ${ZONE_COLORS.map((zc, idx) => `
+                      <button type="button" data-zone-color-idx="${idx}" class="h-7 rounded-lg border-2 transition flex items-center justify-center ${
+                        zone.bg === zc.bg ? 'ring-2 ring-blue-500 scale-105' : 'hover:scale-105'
+                      }" style="background:${zc.bg}; border-color:${zc.border};" title="${zc.name}"></button>
+                    `).join('')}
+                  </div>
+                  <div class="flex items-center justify-between bg-white rounded-lg border border-slate-200 px-2.5 py-1.5">
+                    <span class="text-[11px] text-slate-600 font-medium">カスタム背景色</span>
+                    <input id="insp-zone-custom-color" type="color" value="${escapeAttr(zone.bg || '#eff6ff')}" class="w-7 h-6 rounded cursor-pointer border-0 bg-transparent" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="pt-2 border-t border-violet-200/60 text-[11px] text-slate-500 flex items-center justify-between">
+                <span>領域内の機器：<strong>${insideCount}個</strong></span>
+                <span class="text-[10px] text-slate-400">整理時も出入りしません</span>
+              </div>
+            </div>
+          `;
+
+          document.getElementById('insp-zone-name').addEventListener('input', e => {
+            zone.name = e.target.value;
+            renderZones();
+            saveToStorage();
+            lucide.createIcons();
+          });
+          dom.inspector.querySelectorAll('[data-zone-color-idx]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const preset = ZONE_COLORS[Number(btn.dataset.zoneColorIdx)];
+              if (!preset) return;
+              pushHistory();
+              zone.bg = preset.bg;
+              zone.border = preset.border;
+              zone.text = preset.text;
+              saveToStorage();
+              renderZones();
+              renderInspector();
+              lucide.createIcons();
+            });
+          });
+          document.getElementById('insp-zone-custom-color').addEventListener('input', e => {
+            zone.bg = e.target.value;
+            zone.border = '#64748b';
+            zone.text = '#1e293b';
+            renderZones();
+            saveToStorage();
+            lucide.createIcons();
+          });
+          document.getElementById('insp-delete-zone').addEventListener('click', () => deleteZone(zone.id));
+          return;
+        }
+
+        if (state.selectedKind === 'cable') {
+          const cable = state.cables.find(c => c.id === state.selectedId);
+          if (!cable) return;
+          const fromNode = state.nodes.find(n => n.id === cable.from);
+          const toNode = state.nodes.find(n => n.id === cable.to);
+          const def = CABLE_MAP[cable.type] || CABLE_MAP.other;
+
+          dom.inspector.innerHTML = `
+            <div class="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <span class="w-3 h-3 rounded-full" style="background:${def.color}"></span>
+                  <span class="text-xs font-bold text-slate-800">ケーブルの設定</span>
+                </div>
+                <button id="insp-delete-cable" class="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 transition" title="このケーブルを削除">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+
+              <div class="text-[11px] bg-white rounded-lg border border-slate-200 px-2.5 py-1.5 text-slate-700 font-medium flex items-center justify-between gap-1">
+                <span class="truncate">${escapeHtml(fromNode ? fromNode.name : '?')}</span>
+                <i data-lucide="arrow-left-right" class="w-3 h-3 text-slate-400 shrink-0"></i>
+                <span class="truncate">${escapeHtml(toNode ? toNode.name : '?')}</span>
+              </div>
+
+              <div class="space-y-2">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">ケーブルの種類</label>
+                  <select id="insp-cable-type" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    ${CABLE_TYPES.map(c => `<option value="${c.type}" ${c.type === cable.type ? 'selected' : ''}>${c.label}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">表示ラベル</label>
+                  <input id="insp-cable-label" type="text" value="${escapeAttr(cable.label || '')}" placeholder="例：HDMI 2.1 / 2m" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">メモ（長さ・ポート名など）</label>
+                  <input id="insp-cable-note" type="text" value="${escapeAttr(cable.note || '')}" placeholder="例：背面のHDMI1ポート" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+              </div>
+            </div>
+          `;
+
+          document.getElementById('insp-cable-type').addEventListener('change', e => {
+            pushHistory();
+            const oldDef = CABLE_MAP[cable.type];
+            const newType = e.target.value;
+            const newDef = CABLE_MAP[newType];
+            cable.type = newType;
+            if (!cable.label || cable.label === oldDef.short || cable.label === oldDef.label) {
+              cable.label = newDef.short;
+            }
+            renderAll(false);
+          });
+          document.getElementById('insp-cable-label').addEventListener('input', e => {
+            cable.label = e.target.value;
+            renderCablesOnly();
+            renderInventory();
+            saveToStorage();
+          });
+          document.getElementById('insp-cable-note').addEventListener('input', e => {
+            cable.note = e.target.value;
+            renderInventory();
+            saveToStorage();
+          });
+          document.getElementById('insp-delete-cable').addEventListener('click', () => deleteCable(cable.id));
+        }
+      }
+
+      function renderInventory() {
+        dom.statNodes.textContent = String(state.nodes.length);
+        dom.statCables.textContent = String(state.cables.length);
+
+        if (state.cables.length === 0) {
+          dom.inventory.innerHTML = `<p class="text-[11px] text-slate-400 text-center py-4">まだケーブルがありません。<br>上の「配線をつなぐ」から接続できます。</p>`;
+          return;
+        }
+
+        dom.inventory.innerHTML = state.cables.map(cable => {
+          const fromNode = state.nodes.find(n => n.id === cable.from);
+          const toNode = state.nodes.find(n => n.id === cable.to);
+          const def = CABLE_MAP[cable.type] || CABLE_MAP.other;
+          const isSelected = state.selectedKind === 'cable' && state.selectedId === cable.id;
+
+          return `
+            <button data-inv-cable="${cable.id}" class="w-full text-left px-2.5 py-2 rounded-lg border transition flex items-center gap-2 ${
+              isSelected
+                ? 'bg-blue-50 border-blue-400 shadow-xs'
+                : 'bg-white border-slate-200/80 hover:bg-slate-50'
+            }">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${def.color}"></span>
+              <div class="min-w-0 flex-1">
+                <div class="text-[11px] font-semibold text-slate-800 truncate">
+                  ${escapeHtml(fromNode ? fromNode.name : '?')} ↔ ${escapeHtml(toNode ? toNode.name : '?')}
+                </div>
+                <div class="text-[10px] text-slate-500 truncate">
+                  ${escapeHtml(cable.label || def.label)}${cable.note ? ' ・ ' + escapeHtml(cable.note) : ''}
+                </div>
+              </div>
+            </button>
+          `;
+        }).join('');
+      }
+
+      function updateStatusBanner() {
+        // Highlight style buttons
+        const isMessy = state.cableStyle === 'messy';
+        const isStraight = state.cableStyle === 'straight' || state.cableStyle === 'orthogonal';
+        const isOrtho = state.cableStyle === 'direct';
+
+        dom.btnTidyStraight.classList.toggle('btn-tidy-highlight', isMessy);
+        dom.btnTidyStraight.classList.toggle('ring-2', isStraight);
+        dom.btnTidyStraight.classList.toggle('ring-blue-300', isStraight);
+        dom.btnTidyOrtho.classList.toggle('ring-2', isOrtho);
+        dom.btnTidyOrtho.classList.toggle('ring-indigo-300', isOrtho);
+        dom.btnMakeMessy.classList.toggle('ring-2', isMessy);
+        dom.btnMakeMessy.classList.toggle('ring-amber-300', isMessy);
+
+        if (state.toolMode === 'zone') {
+          dom.statusDot.style.background = '#7c3aed';
+          dom.statusText.innerHTML = `<strong>領域作成モード</strong>：キャンバス上を左ドラッグして範囲を指定すると領域を作成します（Escで解除）。`;
+          return;
+        }
+
+        if (state.toolMode === 'connect') {
+          const cDef = CABLE_MAP[state.activeCableType];
+          dom.statusDot.style.background = cDef.color;
+          if (!state.connectFromId) {
+            dom.statusText.innerHTML = `<strong>配線モード（${escapeHtml(cDef.label)}）</strong>：つなぎたい1つ目の機器をクリック`;
+          } else {
+            const fromNode = state.nodes.find(n => n.id === state.connectFromId);
+            dom.statusText.innerHTML = `<strong>${escapeHtml(fromNode ? fromNode.name : '')}</strong> から <strong>${escapeHtml(cDef.label)}</strong> を配線中 → 接続先の機器をクリック（Escで解除）`;
+          }
+          return;
+        }
+
+        if (isMessy) {
+          dom.statusDot.style.background = '#f59e0b';
+          dom.statusText.innerHTML = `表示：<strong>ぐにゃぐにゃ（リアル）</strong>。「直線に整理」で斜めも直角に整列できます。`;
+        } else if (isStraight) {
+          dom.statusDot.style.background = '#2563eb';
+          dom.statusText.innerHTML = `表示：<strong>直線（斜めは直角）に整理済み</strong>。右クリックドラッグで一括選択できます。`;
+        } else {
+          dom.statusDot.style.background = '#4f46e5';
+          dom.statusText.innerHTML = `表示：<strong>最短直線</strong>。機器間を斜めも含めて真っ直ぐつないでいます。`;
+        }
+      }
+
+      function renderAll(animateCables = false) {
+        renderCableTypes();
+        renderLegend();
+        renderZones();
+        renderNodes();
+        if (animateCables) {
+          animateCablesToCurrentStyle();
+        } else {
+          snapCablesImmediate();
+          renderCablesOnly();
+        }
+        renderInspector();
+        renderInventory();
+        updateStatusBanner();
+        updateWorldTransform();
+        lucide.createIcons();
+      }
+
+      // ==========================================
+      // 9. Actions & State Mutations
+      // ==========================================
+      function setToolMode(mode) {
+        state.toolMode = mode;
+        state.connectFromId = null;
+        renderPreviewCable();
+
+        const inactiveCls = 'px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition text-slate-600 hover:text-slate-900';
+        dom.modeMove.className = inactiveCls;
+        dom.modeConnect.className = inactiveCls;
+        dom.modeZone.className = inactiveCls;
+
+        if (mode === 'move') {
+          dom.modeMove.className = 'px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition bg-white text-blue-700 shadow-xs';
+          dom.viewport.style.cursor = 'default';
+        } else if (mode === 'connect') {
+          dom.modeConnect.className = 'px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition bg-emerald-600 text-white shadow-xs';
+          dom.viewport.style.cursor = 'crosshair';
+        } else if (mode === 'zone') {
+          dom.modeZone.className = 'px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition bg-violet-600 text-white shadow-xs';
+          dom.viewport.style.cursor = 'crosshair';
+        }
+        renderNodes();
+        updateStatusBanner();
+        lucide.createIcons();
+      }
+
+      function setCableStyle(style) {
+        const shouldAlign = (style === 'straight' || style === 'direct') && state.autoAlignOnTidy && state.nodes.length > 0;
+
+        if (state.cableStyle === style && !cableAnim.animating && !shouldAlign) {
+          if (style === 'messy') {
+            pushHistory();
+            state.cables.forEach(c => {
+              c.seed = +(Math.random() * 12 + 1).toFixed(2);
+              c.sag = (Math.random() > 0.35 ? 1 : -1) * Math.round(32 + Math.random() * 40);
+            });
+            animateCablesToCurrentStyle();
+            saveToStorage();
+            showToast('配線をぐにゃぐにゃにしました');
+          }
+          return;
+        }
+        pushHistory();
+        state.cableStyle = style;
+        if (shouldAlign) {
+          applyAutoAlignLayout();
+          renderNodes();
+          fitViewToContent();
+          lucide.createIcons();
+        }
+        saveToStorage();
+        updateStatusBanner();
+        animateCablesToCurrentStyle();
+
+        if (style === 'straight') {
+          showToast(shouldAlign ? '機器を整列し、配線を直線（直角）に整理しました！' : '位置を保ったまま配線を直線（斜めは直角）に整理しました！');
+        } else if (style === 'direct') {
+          showToast(shouldAlign ? '機器を整列し、最短直線に整理しました！' : '配線を最短直線にしました！');
+        } else {
+          showToast('ぐにゃぐにゃ（リアル）表示に戻しました');
+        }
+      }
+
+      function isNodeInsideZone(node, zone) {
+        const cx = node.x + NODE_WIDTH / 2;
+        const cy = node.y + NODE_HEIGHT / 2;
+        return cx >= zone.x && cx <= zone.x + zone.w && cy >= zone.y && cy <= zone.y + zone.h;
+      }
+
+      function findNodeZone(node) {
+        // If nested zones exist, prefer the smallest enclosing zone
+        let best = null;
+        let bestArea = Infinity;
+        for (const z of state.zones) {
+          if (isNodeInsideZone(node, z)) {
+            const area = z.w * z.h;
+            if (area < bestArea) {
+              bestArea = area;
+              best = z;
+            }
+          }
+        }
+        return best;
+      }
+
+      function layoutTieredList(nodes, startX, startY, rowGap, colGap, centerAlignX) {
+        const tiers = new Map();
+        nodes.forEach(node => {
+          const def = DEVICE_MAP[node.type] || DEVICE_MAP.pc;
+          const t = typeof def.tier === 'number' ? def.tier : 1;
+          if (!tiers.has(t)) tiers.set(t, []);
+          tiers.get(t).push(node);
+        });
+        const sortedTiers = Array.from(tiers.keys()).sort((a, b) => a - b);
+        sortedTiers.forEach(tierKey => tiers.get(tierKey).sort((a, b) => a.x - b.x));
+
+        for (let pass = 0; pass < 2; pass++) {
+          sortedTiers.forEach((tierKey, rowIdx) => {
+            const list = tiers.get(tierKey);
+            if (pass > 0 && list.length > 1) {
+              list.sort((a, b) => getNeighborAvgX(a.id, a.x) - getNeighborAvgX(b.id, b.x));
+            }
+            const totalW = (list.length - 1) * colGap;
+            const rowStartX = centerAlignX !== null
+              ? centerAlignX - totalW / 2 - NODE_WIDTH / 2
+              : startX;
+            list.forEach((node, colIdx) => {
+              node.x = Math.round(rowStartX + colIdx * colGap);
+              node.y = Math.round(startY + rowIdx * rowGap);
+            });
+          });
+        }
+      }
+
+      function applyAutoAlignLayout() {
+        // Partition nodes strictly by their enclosing zone so no node ever enters or leaves a zone!
+        const zoneGroups = new Map();
+        const outsideNodes = [];
+
+        state.nodes.forEach(node => {
+          const z = findNodeZone(node);
+          if (z) {
+            if (!zoneGroups.has(z.id)) zoneGroups.set(z.id, []);
+            zoneGroups.get(z.id).push(node);
+          } else {
+            outsideNodes.push(node);
+          }
+        });
+
+        // 1. Align nodes inside each zone strictly within the zone's interior bounds
+        state.zones.forEach(zone => {
+          const members = zoneGroups.get(zone.id);
+          if (!members || members.length === 0) return;
+
+          const padX = 24;
+          const padTop = 44; // Space for zone header
+          const padBottom = 24;
+          const innerW = Math.max(NODE_WIDTH, zone.w - padX * 2);
+          const innerH = Math.max(NODE_HEIGHT, zone.h - padTop - padBottom);
+
+          // Group by tier, then wrap rows to stay within innerW
+          const sorted = [...members].sort((a, b) => {
+            const ta = (DEVICE_MAP[a.type] || DEVICE_MAP.pc).tier;
+            const tb = (DEVICE_MAP[b.type] || DEVICE_MAP.pc).tier;
+            if (ta !== tb) return ta - tb;
+            return a.x - b.x;
+          });
+
+          const maxCols = Math.max(1, Math.floor((innerW + 24) / (NODE_WIDTH + 24)));
+          const cols = Math.min(maxCols, sorted.length);
+          const rows = Math.ceil(sorted.length / cols);
+
+          const colGap = cols > 1 ? Math.max(NODE_WIDTH + 18, Math.min(220, (innerW - NODE_WIDTH) / (cols - 1))) : 0;
+          const rowGap = rows > 1 ? Math.max(NODE_HEIGHT + 24, Math.min(130, (innerH - NODE_HEIGHT) / (rows - 1))) : 0;
+
+          // If too many nodes to fit without overlapping, gently expand zone just enough so nothing leaves the zone
+          const reqW = padX * 2 + NODE_WIDTH + (cols - 1) * colGap;
+          const reqH = padTop + padBottom + NODE_HEIGHT + (rows - 1) * rowGap;
+          if (reqW > zone.w) zone.w = Math.ceil(reqW);
+          if (reqH > zone.h) zone.h = Math.ceil(reqH);
+
+          const usedW = NODE_WIDTH + (cols - 1) * colGap;
+          const originX = zone.x + (zone.w - usedW) / 2;
+          const originY = zone.y + padTop;
+
+          sorted.forEach((node, idx) => {
+            const r = Math.floor(idx / cols);
+            const c = idx % cols;
+            const nx = Math.round(originX + c * colGap);
+            const ny = Math.round(originY + r * rowGap);
+            // Strictly clamp inside zone
+            node.x = Math.max(zone.x + 12, Math.min(zone.x + zone.w - NODE_WIDTH - 12, nx));
+            node.y = Math.max(zone.y + 36, Math.min(zone.y + zone.h - NODE_HEIGHT - 12, ny));
+          });
+        });
+
+        // 2. Align nodes outside all zones, ensuring none enter any zone
+        if (outsideNodes.length > 0) {
+          layoutTieredList(outsideNodes, 80, 80, 164, 236, 460);
+
+          if (state.zones.length > 0) {
+            const margin = 28;
+            const nodeHitsAnyZone = n => state.zones.some(z =>
+              n.x < z.x + z.w + margin &&
+              n.x + NODE_WIDTH > z.x - margin &&
+              n.y < z.y + z.h + margin &&
+              n.y + NODE_HEIGHT > z.y - margin
+            );
+
+            // Push any outside node that landed inside a zone safely below/beside the zones
+            const maxZoneBottom = Math.max(...state.zones.map(z => z.y + z.h));
+            let overflowIdx = 0;
+            outsideNodes.forEach(n => {
+              if (nodeHitsAnyZone(n)) {
+                n.x = Math.round(100 + (overflowIdx % 4) * 220);
+                n.y = Math.round(maxZoneBottom + 56 + Math.floor(overflowIdx / 4) * 140);
+                overflowIdx++;
+              }
+            });
+          }
+        }
+        renderZones();
+      }
+
+      function getNeighborAvgX(nodeId, fallbackX) {
+        const neighborXs = [];
+        state.cables.forEach(c => {
+          const otherId = c.from === nodeId ? c.to : (c.to === nodeId ? c.from : null);
+          if (!otherId) return;
+          const other = state.nodes.find(n => n.id === otherId);
+          if (other) neighborXs.push(other.x);
+        });
+        if (neighborXs.length === 0) return fallbackX;
+        return neighborXs.reduce((acc, v) => acc + v, 0) / neighborXs.length;
+      }
+
+      function alignSelectedNodes(direction) {
+        const selected = state.nodes.filter(n => state.selectedNodeIds.has(n.id));
+        if (selected.length < 2) return;
+        pushHistory();
+        if (direction === 'horizontal') {
+          const avgY = Math.round(selected.reduce((sum, n) => sum + n.y, 0) / selected.length);
+          selected.forEach(n => { n.y = avgY; });
+          showToast(`${selected.length}個の機器を横一列に揃えました`);
+        } else {
+          const avgX = Math.round(selected.reduce((sum, n) => sum + n.x, 0) / selected.length);
+          selected.forEach(n => { n.x = avgX; });
+          showToast(`${selected.length}個の機器を縦一列に揃えました`);
+        }
+        saveToStorage();
+        renderNodes();
+        animateCablesToCurrentStyle();
+        lucide.createIcons();
+      }
+
+      function deleteZone(zoneId) {
+        pushHistory();
+        state.zones = state.zones.filter(z => z.id !== zoneId);
+        if (state.selectedKind === 'zone' && state.selectedId === zoneId) {
+          state.selectedId = null;
+          state.selectedKind = null;
+        }
+        saveToStorage();
+        renderAll(false);
+        showToast('領域枠を削除しました（機器は残っています）');
+      }
+
+      function copySelectedNodes() {
+        const ids = new Set();
+        if (state.selectedKind === 'node' && state.selectedId) {
+          ids.add(state.selectedId);
+        } else if (state.selectedNodeIds.size > 0) {
+          state.selectedNodeIds.forEach(id => ids.add(id));
+        }
+        if (ids.size === 0) return false;
+
+        const copiedNodes = state.nodes
+          .filter(n => ids.has(n.id))
+          .map(n => ({ ...n }));
+        const copiedCables = state.cables
+          .filter(c => ids.has(c.from) && ids.has(c.to))
+          .map(c => ({ ...c }));
+
+        state.clipboard = { nodes: copiedNodes, cables: copiedCables, pasteCount: 0 };
+        showToast(`${copiedNodes.length}個の機器をコピーしました（Ctrl+Vで貼付）`);
+        return true;
+      }
+
+      function pasteClipboardNodes() {
+        if (!state.clipboard || state.clipboard.nodes.length === 0) return false;
+        pushHistory();
+        state.clipboard.pasteCount += 1;
+        const shift = state.clipboard.pasteCount * 36;
+        const idMap = new Map();
+        const newIds = [];
+
+        state.clipboard.nodes.forEach(orig => {
+          const newId = 'n_' + (state.nextId++);
+          idMap.set(orig.id, newId);
+          newIds.push(newId);
+          state.nodes.push({
+            ...orig,
+            id: newId,
+            x: orig.x + shift,
+            y: orig.y + shift
+          });
+        });
+
+        state.clipboard.cables.forEach(origC => {
+          const newFrom = idMap.get(origC.from);
+          const newTo = idMap.get(origC.to);
+          if (newFrom && newTo) {
+            state.cables.push({
+              ...origC,
+              id: 'c_' + (state.nextId++),
+              from: newFrom,
+              to: newTo,
+              seed: +(Math.random() * 12 + 1).toFixed(2)
+            });
+          }
+        });
+
+        state.selectedNodeIds.clear();
+        newIds.forEach(id => state.selectedNodeIds.add(id));
+        if (newIds.length === 1) {
+          state.selectedId = newIds[0];
+          state.selectedKind = 'node';
+        } else {
+          state.selectedId = null;
+          state.selectedKind = 'multi';
+        }
+
+        saveToStorage();
+        renderAll(false);
+        showToast(`${newIds.length}個の機器を貼り付けました`);
+        return true;
+      }
+
+      function deleteSelectedNodes() {
+        if (state.selectedNodeIds.size === 0) return;
+        pushHistory();
+        const ids = new Set(state.selectedNodeIds);
+        state.nodes = state.nodes.filter(n => !ids.has(n.id));
+        state.cables = state.cables.filter(c => !ids.has(c.from) && !ids.has(c.to));
+        state.selectedNodeIds.clear();
+        state.selectedId = null;
+        state.selectedKind = null;
+        if (ids.has(state.connectFromId)) state.connectFromId = null;
+        saveToStorage();
+        renderAll(false);
+        showToast(`${ids.size}個の機器を削除しました`);
+      }
+
+      function addDevice(type) {
+        pushHistory();
+        const def = DEVICE_MAP[type] || DEVICE_MAP.pc;
+        const rect = dom.viewport.getBoundingClientRect();
+        const centerWorldX = (rect.width / 2 - state.view.x) / state.view.scale - NODE_WIDTH / 2;
+        const centerWorldY = (rect.height / 2 - state.view.y) / state.view.scale - NODE_HEIGHT / 2;
+        const jitterX = Math.round((Math.random() - 0.5) * 90);
+        const jitterY = Math.round((Math.random() - 0.5) * 90);
+
+        const sameCount = state.nodes.filter(n => n.type === type).length;
+        const name = sameCount === 0 ? def.label : `${def.label} ${sameCount + 1}`;
+        const id = 'n_' + (state.nextId++);
+
+        state.nodes.push({
+          id,
+          type,
+          name,
+          note: '',
+          customImage: null,
+          x: Math.round(centerWorldX + jitterX),
+          y: Math.round(centerWorldY + jitterY)
+        });
+
+        state.selectedId = id;
+        state.selectedKind = 'node';
+        saveToStorage();
+        renderAll(false);
+        showToast(`「${name}」を追加しました`);
+
+        // Close mobile drawer after adding
+        dom.leftSidebar.classList.add('-translate-x-full');
+      }
+
+      function addCable(fromId, toId) {
+        if (fromId === toId) return;
+        pushHistory();
+        const def = CABLE_MAP[state.activeCableType] || CABLE_MAP.other;
+        const id = 'c_' + (state.nextId++);
+        state.cables.push({
+          id,
+          from: fromId,
+          to: toId,
+          type: state.activeCableType,
+          label: def.short,
+          note: '',
+          seed: +(Math.random() * 12 + 1).toFixed(2),
+          sag: (Math.random() > 0.3 ? 1 : -1) * Math.round(35 + Math.random() * 35)
+        });
+        state.selectedId = id;
+        state.selectedKind = 'cable';
+        saveToStorage();
+        renderAll(false);
+        showToast(`${def.label} を接続しました`);
+      }
+
+      function deleteNode(nodeId) {
+        pushHistory();
+        state.nodes = state.nodes.filter(n => n.id !== nodeId);
+        state.cables = state.cables.filter(c => c.from !== nodeId && c.to !== nodeId);
+        if (state.selectedId === nodeId) {
+          state.selectedNodeIds.clear();
+          state.selectedId = null;
+          state.selectedKind = null;
+        }
+        if (state.connectFromId === nodeId) state.connectFromId = null;
+        saveToStorage();
+        renderAll(false);
+        showToast('機器と接続ケーブルを削除しました');
+      }
+
+      function deleteCable(cableId) {
+        pushHistory();
+        state.cables = state.cables.filter(c => c.id !== cableId);
+        cableAnim.renderedPoints.delete(cableId);
+        if (state.selectedId === cableId) {
+          state.selectedId = null;
+          state.selectedKind = null;
+        }
+        saveToStorage();
+        renderAll(false);
+        showToast('ケーブルを削除しました');
+      }
+
+      // Auto-align devices cleanly by logical tiers (Monitors/Audio -> PC/Hub -> Router/Power Strip -> Wall Outlet)
+      function autoAlignNodes() {
+        if (state.nodes.length === 0) return;
+        pushHistory();
+        applyAutoAlignLayout();
+        saveToStorage();
+        renderNodes();
+        animateCablesToCurrentStyle();
+        fitViewToContent();
+        lucide.createIcons();
+        showToast('機器の配置を階層ごとに整列しました');
+      }
+
+      function fitViewToContent() {
+        const rect = dom.viewport.getBoundingClientRect();
+        if (state.nodes.length === 0) {
+          state.view = { x: 0, y: 0, scale: 1 };
+          updateWorldTransform();
+          return;
+        }
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        state.nodes.forEach(n => {
+          minX = Math.min(minX, n.x);
+          minY = Math.min(minY, n.y);
+          maxX = Math.max(maxX, n.x + NODE_WIDTH);
+          maxY = Math.max(maxY, n.y + NODE_HEIGHT);
+        });
+        state.zones.forEach(z => {
+          minX = Math.min(minX, z.x);
+          minY = Math.min(minY, z.y);
+          maxX = Math.max(maxX, z.x + z.w);
+          maxY = Math.max(maxY, z.y + z.h);
+        });
+
+        const pad = 90;
+        const contentW = Math.max(200, (maxX - minX) + pad * 2);
+        const contentH = Math.max(200, (maxY - minY) + pad * 2);
+        const scale = Math.min(1.15, Math.max(0.45, Math.min(rect.width / contentW, rect.height / contentH)));
+
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        state.view.scale = scale;
+        state.view.x = Math.round(rect.width / 2 - cx * scale);
+        state.view.y = Math.round(rect.height / 2 - cy * scale);
+        updateWorldTransform();
+      }
+
+      function applyImageFileToNode(node, file) {
+        if (!file || !file.type.startsWith('image/')) {
+          showToast('画像ファイルを選択してください');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 160;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const tw = Math.max(1, Math.round(img.width * scale));
+            const th = Math.max(1, Math.round(img.height * scale));
+            const c = document.createElement('canvas');
+            c.width = tw;
+            c.height = th;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(img, 0, 0, tw, th);
+            let dataUrl;
+            try {
+              dataUrl = c.toDataURL('image/png');
+              if (dataUrl.length > 60000) {
+                dataUrl = c.toDataURL('image/jpeg', 0.82);
+              }
+            } catch (err) {
+              dataUrl = String(reader.result);
+            }
+            pushHistory();
+            node.customImage = dataUrl;
+            saveToStorage();
+            renderAll(false);
+            showToast(`「${node.name}」に画像を貼り付けました`);
+          };
+          img.onerror = () => showToast('画像の読み込みに失敗しました');
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      }
+
+      // ==========================================
+      // 10. Export (PNG & JSON) / Import (JSON)
+      // ==========================================
+      async function exportPng() {
+        if (state.nodes.length === 0) {
+          showToast('書き出す機器がありません');
+          return;
+        }
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        state.nodes.forEach(n => {
+          minX = Math.min(minX, n.x - 40);
+          minY = Math.min(minY, n.y - 40);
+          maxX = Math.max(maxX, n.x + NODE_WIDTH + 40);
+          maxY = Math.max(maxY, n.y + NODE_HEIGHT + 40);
+        });
+        state.zones.forEach(z => {
+          minX = Math.min(minX, z.x - 40);
+          minY = Math.min(minY, z.y - 40);
+          maxX = Math.max(maxX, z.x + z.w + 40);
+          maxY = Math.max(maxY, z.y + z.h + 40);
+        });
+        state.cables.forEach(c => {
+          const pts = cableAnim.renderedPoints.get(c.id) || computeCablePoints(c, state.cableStyle);
+          if (!pts) return;
+          pts.forEach(p => {
+            minX = Math.min(minX, p.x - 40);
+            minY = Math.min(minY, p.y - 40);
+            maxX = Math.max(maxX, p.x + 40);
+            maxY = Math.max(maxY, p.y + 40);
+          });
+        });
+
+        const w = Math.ceil(maxX - minX);
+        const h = Math.ceil(maxY - minY);
+        const dpr = 2;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        // Background
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle dot grid
+        ctx.fillStyle = '#cbd5e1';
+        for (let gx = 12; gx < w; gx += 24) {
+          for (let gy = 12; gy < h; gy += 24) {
+            ctx.beginPath();
+            ctx.arc(gx, gy, 1, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.save();
+        ctx.translate(-minX, -minY);
+
+        // Draw zones behind cables and nodes
+        state.zones.forEach(z => {
+          ctx.save();
+          drawRoundedRect(ctx, z.x, z.y, z.w, z.h, 16);
+          ctx.fillStyle = hexToRgba(z.bg || '#eff6ff', 0.58);
+          ctx.fill();
+          ctx.strokeStyle = z.border || '#93c5fd';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Zone title badge
+          const title = z.name || '領域';
+          ctx.font = 'bold 12px Inter, "Noto Sans JP", sans-serif';
+          const tw = ctx.measureText(title).width + 20;
+          drawRoundedRect(ctx, z.x, z.y, Math.min(z.w, tw), 26, 10);
+          ctx.fillStyle = z.bg || '#eff6ff';
+          ctx.fill();
+          ctx.fillStyle = z.text || '#1d4ed8';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(title, z.x + 10, z.y + 13);
+          ctx.restore();
+        });
+
+        // Draw cables
+        const pngPlacedLabels = [];
+        state.cables.forEach(cable => {
+          const pts = cableAnim.renderedPoints.get(cable.id) || computeCablePoints(cable, state.cableStyle);
+          if (!pts || pts.length < 2) return;
+          const def = CABLE_MAP[cable.type] || CABLE_MAP.other;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.strokeStyle = def.color;
+          ctx.lineWidth = def.width;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          if (def.dash) ctx.setLineDash(def.dash.split(' ').map(Number));
+          ctx.stroke();
+          ctx.restore();
+
+          // Endpoints
+          ctx.fillStyle = def.color;
+          [pts[0], pts[pts.length - 1]].forEach(p => {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          });
+
+          // Label pill (collision-free)
+          const text = cable.label || def.short;
+          ctx.font = 'bold 10px Inter, "Noto Sans JP", sans-serif';
+          const tw = ctx.measureText(text).width;
+          const pw = Math.max(40, tw + 16);
+          const ph = 20;
+          const mid = placeNonOverlappingLabel(pts, pw, ph, pngPlacedLabels);
+          drawRoundedRect(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, 10);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.strokeStyle = def.color;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = '#1e293b';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, mid.x, mid.y + 0.5);
+        });
+
+        // Preload custom node images for PNG export
+        const loadedImages = new Map();
+        await Promise.all(state.nodes.map(node => {
+          if (!node.customImage) return Promise.resolve();
+          return new Promise(resolve => {
+            const im = new Image();
+            im.onload = () => { loadedImages.set(node.id, im); resolve(); };
+            im.onerror = () => resolve();
+            im.src = node.customImage;
+          });
+        }));
+
+        // Draw device nodes
+        state.nodes.forEach(node => {
+          const def = DEVICE_MAP[node.type] || DEVICE_MAP.pc;
+          drawRoundedRect(ctx, node.x, node.y, NODE_WIDTH, NODE_HEIGHT, 12);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.strokeStyle = def.border;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // Custom image or color badge
+          const customImg = loadedImages.get(node.id);
+          if (customImg) {
+            ctx.save();
+            drawRoundedRect(ctx, node.x + 10, node.y + 14, 40, 40, 8);
+            ctx.clip();
+            const ratio = Math.max(40 / customImg.width, 40 / customImg.height);
+            const dw = customImg.width * ratio;
+            const dh = customImg.height * ratio;
+            ctx.drawImage(customImg, node.x + 10 + (40 - dw) / 2, node.y + 14 + (40 - dh) / 2, dw, dh);
+            ctx.restore();
+          } else {
+            drawRoundedRect(ctx, node.x + 10, node.y + 14, 40, 40, 8);
+            ctx.fillStyle = def.bg;
+            ctx.fill();
+            ctx.fillStyle = def.color;
+            ctx.font = 'bold 11px Inter, "Noto Sans JP", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(def.short.slice(0, 3), node.x + 30, node.y + 34);
+          }
+
+          // Text
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#1e293b';
+          ctx.font = 'bold 12px Inter, "Noto Sans JP", sans-serif';
+          ctx.fillText(node.name.slice(0, 11), node.x + 56, node.y + 28);
+          ctx.fillStyle = '#64748b';
+          ctx.font = '10px Inter, "Noto Sans JP", sans-serif';
+          ctx.fillText((node.note || def.label).slice(0, 12), node.x + 56, node.y + 44);
+        });
+
+        ctx.restore();
+
+        const link = document.createElement('a');
+        link.download = `wiring-diagram-${Date.now()}.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        showToast('PNG画像を保存しました');
+      }
+
+      function drawRoundedRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      function exportJson() {
+        const data = JSON.stringify({
+          version: 2,
+          cableStyle: state.cableStyle,
+          nodes: state.nodes,
+          cables: state.cables,
+          zones: state.zones
+        }, null, 2);
+        const blob = new Blob([data], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `wiring-diagram-${Date.now()}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('JSONデータを保存しました');
+      }
+
+      function importJson(file) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.cables)) {
+              showToast('無効なファイル形式です');
+              return;
+            }
+            pushHistory();
+            state.nodes = parsed.nodes;
+            state.cables = parsed.cables;
+            state.zones = Array.isArray(parsed.zones) ? parsed.zones : [];
+            state.cableStyle = parsed.cableStyle || 'messy';
+            state.selectedId = null;
+            state.selectedKind = null;
+            saveToStorage();
+            renderAll(false);
+            fitViewToContent();
+            showToast('配線図を読み込みました');
+          } catch (e) {
+            showToast('ファイルの読み込みに失敗しました');
+          }
+        };
+        reader.readAsText(file);
+      }
+
+      // ==========================================
+      // 11. Helpers: Modal, Toast, Escaping
+      // ==========================================
+      function openConfirm(title, message, onConfirm) {
+        dom.confirmTitle.textContent = title;
+        dom.confirmMessage.textContent = message;
+        pendingConfirmAction = onConfirm;
+        dom.confirmModal.classList.remove('hidden');
+        dom.confirmModal.classList.add('flex');
+      }
+
+      function closeConfirm() {
+        dom.confirmModal.classList.add('hidden');
+        dom.confirmModal.classList.remove('flex');
+        pendingConfirmAction = null;
+      }
+
+      function showToast(msg) {
+        const el = document.createElement('div');
+        el.className = 'bg-slate-900 text-white text-xs font-medium px-3.5 py-2.5 rounded-xl shadow-lg opacity-0 translate-y-2 transition-all duration-200';
+        el.textContent = msg;
+        dom.toastContainer.appendChild(el);
+        requestAnimationFrame(() => {
+          el.classList.remove('opacity-0', 'translate-y-2');
+        });
+        setTimeout(() => {
+          el.classList.add('opacity-0', 'translate-y-2');
+          setTimeout(() => el.remove(), 220);
+        }, 2300);
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function escapeAttr(str) {
+        return escapeHtml(str).replace(/'/g, '&#39;');
+      }
+
+      function clientToWorld(clientX, clientY) {
+        const rect = dom.viewport.getBoundingClientRect();
+        return {
+          x: (clientX - rect.left - state.view.x) / state.view.scale,
+          y: (clientY - rect.top - state.view.y) / state.view.scale
+        };
+      }
+
+      // ==========================================
+      // 12. Event Listeners
+      // ==========================================
+      function bindEvents() {
+        // Mode buttons
+        dom.modeMove.addEventListener('click', () => setToolMode('move'));
+        dom.modeConnect.addEventListener('click', () => setToolMode('connect'));
+        dom.modeZone.addEventListener('click', () => setToolMode('zone'));
+
+        // Cable style / tidy buttons
+        dom.toggleAutoAlign.addEventListener('change', e => {
+          state.autoAlignOnTidy = Boolean(e.target.checked);
+          showToast(state.autoAlignOnTidy ? '整理時に機器の位置も整列します' : '整理時は機器の位置を変えません');
+        });
+        dom.btnTidyStraight.addEventListener('click', () => setCableStyle('straight'));
+        dom.btnTidyOrtho.addEventListener('click', () => setCableStyle('direct'));
+        dom.btnMakeMessy.addEventListener('click', () => setCableStyle('messy'));
+
+        // Toolbar secondary actions
+        document.getElementById('btn-align-nodes').addEventListener('click', autoAlignNodes);
+        document.getElementById('btn-align-nodes-m').addEventListener('click', autoAlignNodes);
+        dom.btnUndo.addEventListener('click', undo);
+        dom.btnUndoM.addEventListener('click', undo);
+        document.getElementById('btn-export-png').addEventListener('click', exportPng);
+        document.getElementById('btn-export-png-m').addEventListener('click', exportPng);
+        document.getElementById('btn-save-json').addEventListener('click', exportJson);
+        document.getElementById('btn-load-json').addEventListener('click', () => dom.inputLoadJson.click());
+        dom.inputLoadJson.addEventListener('change', e => {
+          const file = e.target.files && e.target.files[0];
+          if (file) importJson(file);
+          e.target.value = '';
+        });
+
+        // Mobile sidebar toggles
+        document.getElementById('btn-toggle-left').addEventListener('click', () => {
+          dom.leftSidebar.classList.toggle('-translate-x-full');
+          dom.rightSidebar.classList.add('translate-x-full');
+        });
+        document.getElementById('btn-close-left').addEventListener('click', () => dom.leftSidebar.classList.add('-translate-x-full'));
+        document.getElementById('btn-toggle-right').addEventListener('click', () => {
+          dom.rightSidebar.classList.toggle('translate-x-full');
+          dom.leftSidebar.classList.add('-translate-x-full');
+        });
+        document.getElementById('btn-close-right').addEventListener('click', () => dom.rightSidebar.classList.add('translate-x-full'));
+
+        // Confirm modal
+        dom.confirmCancel.addEventListener('click', closeConfirm);
+        dom.confirmOk.addEventListener('click', () => {
+          const fn = pendingConfirmAction;
+          closeConfirm();
+          if (fn) fn();
+        });
+
+        // Sample & Clear
+        document.getElementById('btn-load-sample').addEventListener('click', () => {
+          openConfirm('サンプル配置を復元しますか？', '現在の配線図はサンプルの自宅デスク構成に置き換わります（元に戻すで復元できます）。', () => {
+            pushHistory();
+            const sample = createSampleData();
+            state.nodes = sample.nodes;
+            state.cables = sample.cables;
+            state.zones = [];
+            state.cableStyle = 'messy';
+            state.selectedId = null;
+            state.selectedKind = null;
+            state.connectFromId = null;
+            saveToStorage();
+            renderAll(false);
+            fitViewToContent();
+            showToast('サンプル配置を復元しました');
+          });
+        });
+
+        document.getElementById('btn-clear-all').addEventListener('click', () => {
+          openConfirm('キャンバスを空にしますか？', '配置されたすべての機器とケーブルを削除します（元に戻すで復元できます）。', () => {
+            pushHistory();
+            state.nodes = [];
+            state.cables = [];
+            state.zones = [];
+            state.selectedId = null;
+            state.selectedKind = null;
+            state.connectFromId = null;
+            cableAnim.renderedPoints.clear();
+            saveToStorage();
+            renderAll(false);
+            showToast('キャンバスを空にしました');
+          });
+        });
+
+        // Palette delegation
+        dom.palette.addEventListener('click', e => {
+          const btn = e.target.closest('[data-add-device]');
+          if (btn) addDevice(btn.dataset.addDevice);
+        });
+
+        // Cable type selector delegation
+        dom.cableTypeList.addEventListener('click', e => {
+          const btn = e.target.closest('[data-select-cable-type]');
+          if (!btn) return;
+          state.activeCableType = btn.dataset.selectCableType;
+          setToolMode('connect');
+          renderCableTypes();
+          updateStatusBanner();
+          dom.leftSidebar.classList.add('-translate-x-full');
+        });
+
+        // Filter legend delegation
+        dom.legendBar.addEventListener('click', e => {
+          const chip = e.target.closest('[data-filter]');
+          if (!chip) return;
+          state.filterCableType = chip.dataset.filter;
+          renderLegend();
+          renderCablesOnly();
+        });
+
+        // Cable inventory delegation
+        dom.inventory.addEventListener('click', e => {
+          const btn = e.target.closest('[data-inv-cable]');
+          if (!btn) return;
+          state.selectedId = btn.dataset.invCable;
+          state.selectedKind = 'cable';
+          renderCablesOnly();
+          renderInspector();
+          renderInventory();
+          lucide.createIcons();
+        });
+
+        // Zoom buttons
+        document.getElementById('btn-zoom-in').addEventListener('click', () => zoomBy(1.15));
+        document.getElementById('btn-zoom-out').addEventListener('click', () => zoomBy(1 / 1.15));
+        document.getElementById('btn-zoom-fit').addEventListener('click', fitViewToContent);
+
+        // Canvas Wheel Zoom
+        dom.viewport.addEventListener('wheel', e => {
+          e.preventDefault();
+          const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
+          const rect = dom.viewport.getBoundingClientRect();
+          const mx = e.clientX - rect.left;
+          const my = e.clientY - rect.top;
+          const oldScale = state.view.scale;
+          const newScale = Math.min(2.2, Math.max(0.35, oldScale * factor));
+          state.view.x = mx - ((mx - state.view.x) / oldScale) * newScale;
+          state.view.y = my - ((my - state.view.y) / oldScale) * newScale;
+          state.view.scale = newScale;
+          updateWorldTransform();
+        }, { passive: false });
+
+        // Prevent browser context menu on canvas so right-click drag works cleanly
+        dom.viewport.addEventListener('contextmenu', e => {
+          e.preventDefault();
+        });
+
+        // Pointer Down on Viewport (Right-click Marquee, Nodes, Cables, or Background Pan)
+        dom.viewport.addEventListener('pointerdown', e => {
+          // Ignore UI overlays
+          if (e.target.closest('#status-banner') || e.target.closest('#legend-bar') || e.target.closest('button')) {
+            return;
+          }
+
+          // Right-click drag -> Marquee multi-selection
+          if (e.button === 2) {
+            e.preventDefault();
+            const rect = dom.viewport.getBoundingClientRect();
+            isMarquee = true;
+            marqueeStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+            dom.marqueeBox.style.left = marqueeStart.x + 'px';
+            dom.marqueeBox.style.top = marqueeStart.y + 'px';
+            dom.marqueeBox.style.width = '0px';
+            dom.marqueeBox.style.height = '0px';
+            dom.marqueeBox.classList.remove('hidden');
+            state.selectedNodeIds.clear();
+            state.selectedId = null;
+            state.selectedKind = null;
+            renderNodes();
+            lucide.createIcons();
+            return;
+          }
+
+          if (e.button !== 0) return;
+
+          // Zone creation mode -> left drag draws a new zone rectangle
+          if (state.toolMode === 'zone') {
+            const rect = dom.viewport.getBoundingClientRect();
+            isDrawingZone = true;
+            zoneDraftStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+            dom.zoneDraftBox.style.left = zoneDraftStart.x + 'px';
+            dom.zoneDraftBox.style.top = zoneDraftStart.y + 'px';
+            dom.zoneDraftBox.style.width = '0px';
+            dom.zoneDraftBox.style.height = '0px';
+            dom.zoneDraftBox.classList.remove('hidden');
+            return;
+          }
+
+          // Zone resize handle
+          const resizeEl = e.target.closest('[data-zone-resize]');
+          if (resizeEl) {
+            const zId = resizeEl.dataset.zoneResize;
+            const zone = state.zones.find(z => z.id === zId);
+            if (zone) {
+              const pt = clientToWorld(e.clientX, e.clientY);
+              state.selectedNodeIds.clear();
+              state.selectedId = zId;
+              state.selectedKind = 'zone';
+              resizingZone = { zone, startW: zone.w, startH: zone.h, startWorldX: pt.x, startWorldY: pt.y };
+              dragMoved = false;
+              renderZones();
+              renderInspector();
+              lucide.createIcons();
+              return;
+            }
+          }
+
+          // Zone header click / drag (moves zone + all nodes inside it!)
+          const zoneHeaderEl = e.target.closest('[data-zone-header]');
+          if (zoneHeaderEl) {
+            const zId = zoneHeaderEl.dataset.zoneHeader;
+            const zone = state.zones.find(z => z.id === zId);
+            if (zone) {
+              const pt = clientToWorld(e.clientX, e.clientY);
+              state.selectedNodeIds.clear();
+              state.selectedId = zId;
+              state.selectedKind = 'zone';
+              const childNodes = state.nodes
+                .filter(n => isNodeInsideZone(n, zone))
+                .map(n => ({ node: n, startX: n.x, startY: n.y }));
+              draggingZone = { zone, startX: zone.x, startY: zone.y, startWorldX: pt.x, startWorldY: pt.y, childNodes };
+              dragMoved = false;
+              renderZones();
+              renderNodes();
+              renderInspector();
+              lucide.createIcons();
+              return;
+            }
+          }
+
+          const nodeEl = e.target.closest('[data-node-id]');
+          if (nodeEl) {
+            const nodeId = nodeEl.dataset.nodeId;
+            const node = state.nodes.find(n => n.id === nodeId);
+            if (!node) return;
+
+            if (state.toolMode === 'connect') {
+              if (!state.connectFromId) {
+                state.connectFromId = nodeId;
+                state.mouseWorld = clientToWorld(e.clientX, e.clientY);
+                renderNodes();
+                renderPreviewCable();
+                updateStatusBanner();
+                lucide.createIcons();
+              } else if (state.connectFromId === nodeId) {
+                state.connectFromId = null;
+                renderNodes();
+                renderPreviewCable();
+                updateStatusBanner();
+                lucide.createIcons();
+              } else {
+                const from = state.connectFromId;
+                state.connectFromId = null;
+                renderPreviewCable();
+                addCable(from, nodeId);
+              }
+              return;
+            }
+
+            // Move / select mode (supports dragging multiple selected nodes together)
+            const pt = clientToWorld(e.clientX, e.clientY);
+            if (state.selectedNodeIds.has(nodeId) && state.selectedNodeIds.size > 1) {
+              draggingMulti = state.nodes
+                .filter(n => state.selectedNodeIds.has(n.id))
+                .map(n => ({ node: n, startX: n.x, startY: n.y }));
+              dragStartWorld = pt;
+              dragMoved = false;
+            } else {
+              state.selectedNodeIds.clear();
+              state.selectedNodeIds.add(nodeId);
+              state.selectedId = nodeId;
+              state.selectedKind = 'node';
+              draggingNode = node;
+              dragOffset = { x: pt.x - node.x, y: pt.y - node.y };
+              dragMoved = false;
+            }
+            renderNodes();
+            renderCablesOnly();
+            renderInspector();
+            renderInventory();
+            lucide.createIcons();
+            return;
+          }
+
+          const cableEl = e.target.closest('[data-cable-id]');
+          if (cableEl) {
+            state.selectedNodeIds.clear();
+            state.selectedId = cableEl.dataset.cableId;
+            state.selectedKind = 'cable';
+            renderNodes();
+            renderCablesOnly();
+            renderInspector();
+            renderInventory();
+            lucide.createIcons();
+            return;
+          }
+
+          // Background click -> deselect & start pan
+          if (state.connectFromId) {
+            state.connectFromId = null;
+            renderPreviewCable();
+            updateStatusBanner();
+          }
+          state.selectedId = null;
+          state.selectedKind = null;
+          renderNodes();
+          renderCablesOnly();
+          renderInspector();
+          renderInventory();
+          lucide.createIcons();
+
+          isPanning = true;
+          panStart = { x: e.clientX, y: e.clientY, viewX: state.view.x, viewY: state.view.y };
+          dom.viewport.style.cursor = 'grabbing';
+        });
+
+        window.addEventListener('pointermove', e => {
+          if (isDrawingZone) {
+            const rect = dom.viewport.getBoundingClientRect();
+            const curX = e.clientX - rect.left;
+            const curY = e.clientY - rect.top;
+            const left = Math.min(zoneDraftStart.x, curX);
+            const top = Math.min(zoneDraftStart.y, curY);
+            const width = Math.abs(curX - zoneDraftStart.x);
+            const height = Math.abs(curY - zoneDraftStart.y);
+            dom.zoneDraftBox.style.left = left + 'px';
+            dom.zoneDraftBox.style.top = top + 'px';
+            dom.zoneDraftBox.style.width = width + 'px';
+            dom.zoneDraftBox.style.height = height + 'px';
+            return;
+          }
+
+          if (resizingZone) {
+            if (!dragMoved) {
+              pushHistory();
+              dragMoved = true;
+            }
+            const pt = clientToWorld(e.clientX, e.clientY);
+            resizingZone.zone.w = Math.max(190, Math.round(resizingZone.startW + (pt.x - resizingZone.startWorldX)));
+            resizingZone.zone.h = Math.max(120, Math.round(resizingZone.startH + (pt.y - resizingZone.startWorldY)));
+            const el = dom.zonesLayer.querySelector(`[data-zone-id="${resizingZone.zone.id}"]`);
+            if (el) {
+              el.style.width = resizingZone.zone.w + 'px';
+              el.style.height = resizingZone.zone.h + 'px';
+            }
+            return;
+          }
+
+          if (draggingZone) {
+            if (!dragMoved) {
+              pushHistory();
+              dragMoved = true;
+            }
+            const pt = clientToWorld(e.clientX, e.clientY);
+            const dx = Math.round(pt.x - draggingZone.startWorldX);
+            const dy = Math.round(pt.y - draggingZone.startWorldY);
+            draggingZone.zone.x = draggingZone.startX + dx;
+            draggingZone.zone.y = draggingZone.startY + dy;
+            const zEl = dom.zonesLayer.querySelector(`[data-zone-id="${draggingZone.zone.id}"]`);
+            if (zEl) {
+              zEl.style.left = draggingZone.zone.x + 'px';
+              zEl.style.top = draggingZone.zone.y + 'px';
+            }
+            draggingZone.childNodes.forEach(item => {
+              item.node.x = item.startX + dx;
+              item.node.y = item.startY + dy;
+              const nEl = dom.nodesLayer.querySelector(`[data-node-id="${item.node.id}"]`);
+              if (nEl) {
+                nEl.style.left = item.node.x + 'px';
+                nEl.style.top = item.node.y + 'px';
+              }
+            });
+            snapCablesImmediate();
+            renderCablesOnly();
+            return;
+          }
+
+          if (isMarquee) {
+            const rect = dom.viewport.getBoundingClientRect();
+            const curX = e.clientX - rect.left;
+            const curY = e.clientY - rect.top;
+            const left = Math.min(marqueeStart.x, curX);
+            const top = Math.min(marqueeStart.y, curY);
+            const width = Math.abs(curX - marqueeStart.x);
+            const height = Math.abs(curY - marqueeStart.y);
+
+            dom.marqueeBox.style.left = left + 'px';
+            dom.marqueeBox.style.top = top + 'px';
+            dom.marqueeBox.style.width = width + 'px';
+            dom.marqueeBox.style.height = height + 'px';
+
+            // Convert marquee rect to world coordinates and check intersection
+            const wLeft = (left - state.view.x) / state.view.scale;
+            const wTop = (top - state.view.y) / state.view.scale;
+            const wRight = (left + width - state.view.x) / state.view.scale;
+            const wBottom = (top + height - state.view.y) / state.view.scale;
+
+            state.selectedNodeIds.clear();
+            state.nodes.forEach(n => {
+              const overlap = n.x < wRight && (n.x + NODE_WIDTH) > wLeft && n.y < wBottom && (n.y + NODE_HEIGHT) > wTop;
+              if (overlap) state.selectedNodeIds.add(n.id);
+            });
+
+            // Fast visual highlight without full DOM rebuild
+            dom.nodesLayer.querySelectorAll('[data-node-id]').forEach(el => {
+              el.classList.toggle('selected', state.selectedNodeIds.has(el.dataset.nodeId));
+            });
+            return;
+          }
+
+          if (draggingMulti) {
+            if (!dragMoved) {
+              pushHistory();
+              dragMoved = true;
+            }
+            const pt = clientToWorld(e.clientX, e.clientY);
+            const dx = Math.round(pt.x - dragStartWorld.x);
+            const dy = Math.round(pt.y - dragStartWorld.y);
+            draggingMulti.forEach(item => {
+              item.node.x = item.startX + dx;
+              item.node.y = item.startY + dy;
+              const el = dom.nodesLayer.querySelector(`[data-node-id="${item.node.id}"]`);
+              if (el) {
+                el.style.left = item.node.x + 'px';
+                el.style.top = item.node.y + 'px';
+              }
+            });
+            snapCablesImmediate();
+            renderCablesOnly();
+            return;
+          }
+
+          if (state.toolMode === 'connect' && state.connectFromId) {
+            state.mouseWorld = clientToWorld(e.clientX, e.clientY);
+            renderPreviewCable();
+            const hovered = e.target.closest ? e.target.closest('[data-node-id]') : null;
+            const nextHover = hovered ? hovered.dataset.nodeId : null;
+            if (nextHover !== state.hoverNodeId) {
+              state.hoverNodeId = nextHover;
+              renderNodes();
+              lucide.createIcons();
+            }
+          }
+
+          if (draggingNode) {
+            if (!dragMoved) {
+              pushHistory();
+              dragMoved = true;
+            }
+            const pt = clientToWorld(e.clientX, e.clientY);
+            draggingNode.x = Math.round(pt.x - dragOffset.x);
+            draggingNode.y = Math.round(pt.y - dragOffset.y);
+
+            const el = dom.nodesLayer.querySelector(`[data-node-id="${draggingNode.id}"]`);
+            if (el) {
+              el.style.left = draggingNode.x + 'px';
+              el.style.top = draggingNode.y + 'px';
+            }
+            snapCablesImmediate();
+            renderCablesOnly();
+            return;
+          }
+
+          if (isPanning) {
+            state.view.x = panStart.viewX + (e.clientX - panStart.x);
+            state.view.y = panStart.viewY + (e.clientY - panStart.y);
+            updateWorldTransform();
+          }
+        });
+
+        window.addEventListener('pointerup', () => {
+          if (isDrawingZone) {
+            isDrawingZone = false;
+            dom.zoneDraftBox.classList.add('hidden');
+            const left = parseFloat(dom.zoneDraftBox.style.left) || 0;
+            const top = parseFloat(dom.zoneDraftBox.style.top) || 0;
+            const width = parseFloat(dom.zoneDraftBox.style.width) || 0;
+            const height = parseFloat(dom.zoneDraftBox.style.height) || 0;
+            if (width >= 30 && height >= 30) {
+              pushHistory();
+              const wx = Math.round((left - state.view.x) / state.view.scale);
+              const wy = Math.round((top - state.view.y) / state.view.scale);
+              const ww = Math.max(200, Math.round(width / state.view.scale));
+              const wh = Math.max(130, Math.round(height / state.view.scale));
+              const colorPreset = ZONE_COLORS[state.zones.length % ZONE_COLORS.length];
+              const zId = 'z_' + (state.nextId++);
+              state.zones.push({
+                id: zId,
+                name: `領域 ${state.zones.length + 1}`,
+                bg: colorPreset.bg,
+                border: colorPreset.border,
+                text: colorPreset.text,
+                x: wx,
+                y: wy,
+                w: ww,
+                h: wh
+              });
+              state.selectedNodeIds.clear();
+              state.selectedId = zId;
+              state.selectedKind = 'zone';
+              setToolMode('move');
+              saveToStorage();
+              renderAll(false);
+              showToast('領域を作成しました（右パネルで名前や色を変更できます）');
+            }
+            return;
+          }
+          if (resizingZone) {
+            if (dragMoved) saveToStorage();
+            resizingZone = null;
+            dragMoved = false;
+            renderInspector();
+            lucide.createIcons();
+            return;
+          }
+          if (draggingZone) {
+            if (dragMoved) saveToStorage();
+            draggingZone = null;
+            dragMoved = false;
+            return;
+          }
+          if (isMarquee) {
+            isMarquee = false;
+            dom.marqueeBox.classList.add('hidden');
+            if (state.selectedNodeIds.size === 1) {
+              const onlyId = Array.from(state.selectedNodeIds)[0];
+              state.selectedId = onlyId;
+              state.selectedKind = 'node';
+            } else if (state.selectedNodeIds.size > 1) {
+              state.selectedId = null;
+              state.selectedKind = 'multi';
+              showToast(`${state.selectedNodeIds.size}個の機器を一括選択しました`);
+            } else {
+              state.selectedId = null;
+              state.selectedKind = null;
+            }
+            renderAll(false);
+            return;
+          }
+          if (draggingMulti) {
+            if (dragMoved) saveToStorage();
+            draggingMulti = null;
+            dragMoved = false;
+          }
+          if (draggingNode) {
+            if (dragMoved) saveToStorage();
+            draggingNode = null;
+            dragMoved = false;
+          }
+          if (isPanning) {
+            isPanning = false;
+            dom.viewport.style.cursor = state.toolMode === 'connect' ? 'crosshair' : 'default';
+          }
+        });
+
+        // Keyboard shortcuts
+        window.addEventListener('keydown', e => {
+          if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
+            return;
+          }
+          if (e.key === 'Escape') {
+            state.connectFromId = null;
+            renderPreviewCable();
+            setToolMode('move');
+          } else if (e.key === 'v' || e.key === 'V') {
+            setToolMode('move');
+          } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+            if (copySelectedNodes()) {
+              e.preventDefault();
+            }
+          } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+            // Note: OS image paste is handled by the 'paste' event; if no image is pasted, paste copied nodes
+            if (state.clipboard && state.clipboard.nodes.length > 0 && state.selectedKind !== 'node') {
+              e.preventDefault();
+              pasteClipboardNodes();
+            }
+          } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+            e.preventDefault();
+            undo();
+          } else if (!e.ctrlKey && !e.metaKey && (e.key === 'c' || e.key === 'C')) {
+            setToolMode('connect');
+          } else if (!e.ctrlKey && !e.metaKey && (e.key === 'z' || e.key === 'Z')) {
+            setToolMode('zone');
+          } else if ((e.key === 'Delete' || e.key === 'Backspace') && (state.selectedId || state.selectedNodeIds.size > 0)) {
+            e.preventDefault();
+            if (state.selectedKind === 'multi' && state.selectedNodeIds.size > 0) deleteSelectedNodes();
+            else if (state.selectedKind === 'node') deleteNode(state.selectedId);
+            else if (state.selectedKind === 'cable') deleteCable(state.selectedId);
+            else if (state.selectedKind === 'zone') deleteZone(state.selectedId);
+          }
+        });
+
+        // Paste handler: image onto selected node, or copied device nodes via Ctrl+V
+        window.addEventListener('paste', e => {
+          if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+          const items = e.clipboardData && e.clipboardData.items;
+          if (items && state.selectedKind === 'node' && state.selectedId) {
+            for (let i = 0; i < items.length; i++) {
+              if (items[i].type && items[i].type.startsWith('image/')) {
+                const file = items[i].getAsFile();
+                const node = state.nodes.find(n => n.id === state.selectedId);
+                if (file && node) {
+                  e.preventDefault();
+                  applyImageFileToNode(node, file);
+                  return;
+                }
+              }
+            }
+          }
+          if (state.clipboard && state.clipboard.nodes.length > 0) {
+            e.preventDefault();
+            pasteClipboardNodes();
+          }
+        });
+
+        window.addEventListener('resize', () => {
+          updateWorldTransform();
+        });
+      }
+
+      function zoomBy(factor) {
+        const rect = dom.viewport.getBoundingClientRect();
+        const cx = rect.width / 2;
+        const cy = rect.height / 2;
+        const oldScale = state.view.scale;
+        const newScale = Math.min(2.2, Math.max(0.35, oldScale * factor));
+        state.view.x = cx - ((cx - state.view.x) / oldScale) * newScale;
+        state.view.y = cy - ((cy - state.view.y) / oldScale) * newScale;
+        state.view.scale = newScale;
+        updateWorldTransform();
+      }
+
+      // ==========================================
+      // 13. Initialization
+      // ==========================================
+      function init() {
+        renderPalette();
+        const saved = loadFromStorage();
+        if (saved) {
+          state.nodes = saved.nodes;
+          state.cables = saved.cables;
+          state.zones = Array.isArray(saved.zones) ? saved.zones : [];
+          state.cableStyle = saved.cableStyle || 'messy';
+        } else {
+          const sample = createSampleData();
+          state.nodes = sample.nodes;
+          state.cables = sample.cables;
+          state.cableStyle = 'messy';
+        }
+
+        bindEvents();
+        renderAll(false);
+        requestAnimationFrame(() => {
+          fitViewToContent();
+        });
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
