@@ -9,9 +9,5 @@
 - **領域（グループ枠）機能**：範囲指定で領域を作成し、名前・背景色の変更や領域をまたがない自動整列に対応
 - **一括操作・保存**：右クリックドラッグで一括選択、`Ctrl+C` / `Ctrl+V` でコピー＆貼付、PNG画像書き出し、JSON保存・読込
 
-## GitHub Pages での公開手順
-1. GitHub で新しいリポジトリを作成します（Public 推奨）。
-2. このフォルダ内の `index.html`、`.nojekyll`、`README.md` をリポジトリのルートにアップロード（または `git push`）します。
-3. リポジトリの **Settings** → **Pages** を開きます。
-4. **Build and deployment** の **Source** を `Deploy from a branch`、**Branch** を `main`（フォルダは `/ (root)`）に設定して **Save** を押します。
-5. 1〜2分ほど待つと、`https://<ユーザー名>.github.io/<リポジトリ名>/` で公開されます。
+
+
